@@ -15,7 +15,7 @@ It is unofficial. Amazon does not document this API, so a change on their side c
 - Read and set Do Not Disturb with `alexa dnd` (setting it is experimental).
 - Run one of the account's Alexa routines with `alexa routines run` (experimental), or a routine stored in the config file with `alexa run`.
 - List the account's skills and their invocation phrases with `alexa skills list`, and open one on an Echo with `alexa skills open` (experimental).
-- Rename, forget or deregister devices, and start device discovery.
+- Rename, forget or deregister devices, and start smart-home device discovery with `alexa devices discover`.
 - Run many changes from a file with `alexa batch`, which plans every line before it changes anything.
 - List, create, rename and delete groups (rooms), and add, remove or replace their members.
 - List routines with their status and trigger phrases, and delete a routine. One request returns at most 1,000 routines; the tool warns when it gets a full page.
@@ -272,7 +272,7 @@ A flag that takes a value never takes a following `--flag` as that value. `--rea
 
 ### Read-only mode
 
-`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `devices status`, `state`, `notifications list`, `dnd status`, `groups list`, `routines list`, `routines saved`, `skills list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
+`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `devices status`, `state`, `notifications list`, `dnd status` (and bare `dnd`, its alias), `groups list`, `routines list`, `routines saved`, `skills list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
 
 ### Device status, state and notifications
 
