@@ -1,0 +1,49 @@
+# GoReleaser v2 config. The release workflow runs it when a v* tag is
+# pushed. Check it locally with:
+#   goreleaser release --snapshot --clean
+version: 2
+
+project_name: alexa
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: alexa
+    main: ./cmd/alexa
+    binary: alexa
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # The tag keeps its leading v so alexa version prints the same string
+    # as a go install of that tag.
+    ldflags:
+      - -s -w -X main.version=v{{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: alexa
+    ids: [alexa]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  use: git
+  sort: asc
+
+release:
+  draft: false
+  prerelease: auto

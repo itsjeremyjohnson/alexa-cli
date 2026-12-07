@@ -30,13 +30,36 @@ It is unofficial. Amazon does not document this API, so a change on their side c
 
 ## Install
 
+Pick one of three routes. Each gives the same `alexa` binary, and `alexa version` names the release it came from.
+
+### Go
+
 Requires Go 1.23 or newer. The module has no dependencies outside the standard library. `go.mod` names Go 1.27.4 as its toolchain, so Go downloads that release for the build. It has fixes for security bugs in the HTTP and TLS packages of earlier 1.27 releases.
 
 ```sh
 go install github.com/itsjeremyjohnson/alexa-cli/cmd/alexa@latest
 ```
 
-Or build from a clone:
+`@latest` installs the newest release tag, or the newest commit on `main` while there is no tag. `@v0.1.0` installs one release.
+
+### Homebrew
+
+```sh
+brew install itsjeremyjohnson/tap/alexa
+```
+
+The formula builds from the release's source tarball with Homebrew's Go. A binary built on your machine is never quarantined by Gatekeeper, so it needs no `xattr` step or signing. `brew upgrade alexa` moves to a new release once the tap has its formula.
+
+### Release archives
+
+Each release on GitHub has `alexa_<version>_<os>_<arch>.tar.gz` for macOS and Linux on arm64 and amd64, and `checksums.txt` with their SHA-256 sums. The binaries are static, built with `CGO_ENABLED=0`, `-trimpath` and stripped symbols. On macOS a downloaded binary is quarantined; run `xattr -d com.apple.quarantine alexa` once, or use Homebrew or Go instead.
+
+```sh
+shasum -a 256 -c checksums.txt --ignore-missing
+tar -xzf alexa_0.1.0_darwin_arm64.tar.gz alexa
+```
+
+### From a clone
 
 ```sh
 git clone https://github.com/itsjeremyjohnson/alexa-cli.git
@@ -377,7 +400,7 @@ The scripts complete commands, flags, `-o` formats, profile names, and device an
 go build -ldflags "-X main.version=v0.1.0" -o alexa ./cmd/alexa
 ```
 
-Without it, the version comes from the Go build information.
+Without it, the version comes from the Go build information. A `go install` of a tag reports that tag. A Homebrew build reports the tag but no commit or date, because its source tarball has no Git data.
 
 ## Development
 
@@ -412,10 +435,28 @@ scripts/smoke.sh
 
 It builds the tool to a temporary directory and runs `auth status`, `endpoints`, `devices list`, `devices list --alexa`, `groups list`, `routines list`, `dnd status` and `skills list` against your account with `ALEXA_READ_ONLY=1`, so it cannot change anything. Each must exit 0 and print valid JSON with an id and a name on every record, and a list that had records last time must not come back empty. It prints only counts and timings, never a name or id, and keeps the counts in `~/.cache/alexa-cli/smoke.json`. A run takes about 4 to 5 seconds, 2 of them for `skills list`. Run it locally or from launchd; it never runs in CI, because it needs your cookies.
 
+### Releases
+
+A pushed tag such as `v0.1.0` starts `.github/workflows/release.yml`. It runs vet and the tests, then GoReleaser v2.20.3 with `.goreleaser.yaml`: four archives for darwin and linux on arm64 and amd64, `checksums.txt`, and a changelog, all on a GitHub release for the tag. Its last step runs `scripts/formula.sh` on the tag's source tarball and attaches the result to the release as `alexa.rb`. Copy that file to `Formula/alexa.rb` in `itsjeremyjohnson/homebrew-tap` to publish the release to Homebrew.
+
+Check a release locally before tagging:
+
+```sh
+goreleaser release --snapshot --clean   # writes dist/, which Git ignores
+scripts/formula-check.sh v0.1.0
+```
+
+`scripts/formula-check.sh` builds a tarball of `HEAD`, installs the formula from a throwaway local tap, runs `brew style` and `brew test`, prints `alexa version`, then uninstalls it and removes the tap. It sets `HOMEBREW_NO_AUTOREMOVE`, so the uninstall leaves your other formulae alone, and it refuses to run while an `alexa` formula is installed.
+
+### Layout
+
 ```
 cmd/alexa/              entry point
 internal/alexa/         HTTP client, cookie parsing, GraphQL and REST calls, inventory loader, name resolution
 internal/cli/           command table, flags, config and profiles, cache file, confirmation, rendering, help, completion and redaction
 internal/tools/anonymize/  turns --raw dumps into test fixtures
 internal/tools/smokecheck/ read-only live smoke test, run by scripts/smoke.sh
+scripts/formula.sh      prints the Homebrew formula for a tag
+scripts/formula-check.sh  installs that formula from a local tap and tests it
+.goreleaser.yaml        release archives and checksums
 ```
