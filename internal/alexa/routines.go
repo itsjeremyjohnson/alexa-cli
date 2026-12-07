@@ -15,6 +15,10 @@ type Routine struct {
 	Name         string
 	Status       string
 	Triggers     []string
+	// Phrases are the CustomUtterance phrases that start the routine.
+	Phrases []string
+	// Sequence is the routine's stored sequence, as Amazon sent it.
+	Sequence json.RawMessage
 }
 
 // RoutinesPageLimit is the most routines one Routines call returns. The
@@ -39,44 +43,85 @@ func (c *Client) Routines(ctx context.Context) ([]Routine, []byte, error) {
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, nil, fmt.Errorf("GET /api%s: response is not a JSON array of routines", path)
 	}
-	var out []Routine
-	for _, a := range list {
-		r := Routine{
-			AutomationID: str(field(a, "automationId")),
-			Name:         str(field(a, "name")),
-			Status:       str(field(a, "status")),
+	out := make([]Routine, 0, len(list))
+	for _, raw := range list {
+		var w wireRoutine
+		if err := decodeLenient(raw, &w); err != nil {
+			return nil, nil, fmt.Errorf("GET /api%s: unexpected routine shape: %w", path, err)
 		}
-		for _, t := range items(field(a, "triggers")) {
-			r.Triggers = append(r.Triggers, describeTrigger(t))
+		r := Routine{AutomationID: string(w.AutomationID), Name: string(w.Name), Status: string(w.Status), Sequence: w.Sequence}
+		for _, t := range w.Triggers {
+			r.Triggers = append(r.Triggers, t.describe())
+			r.Phrases = append(r.Phrases, t.phrases()...)
 		}
 		out = append(out, r)
 	}
 	return out, body, nil
 }
 
-// describeTrigger gives the trigger type and, for CustomUtterance, the
-// phrase(s) that start the routine.
-func describeTrigger(t json.RawMessage) string {
-	typ := str(field(t, "type"))
+type wireRoutine struct {
+	AutomationID flexString      `json:"automationId"`
+	Name         flexString      `json:"name"`
+	Status       flexString      `json:"status"`
+	Triggers     []wireTrigger   `json:"triggers"`
+	Sequence     json.RawMessage `json:"sequence"`
+}
+
+type wireTrigger struct {
+	Type    flexString `json:"type"`
+	Payload struct {
+		Utterance  flexString   `json:"utterance"`
+		Utterances []flexString `json:"utterances"`
+	} `json:"payload"`
+}
+
+// describe gives the trigger type and, for CustomUtterance, the phrase(s)
+// that start the routine.
+func (t wireTrigger) describe() string {
+	typ := string(t.Type)
 	if typ == "" {
 		typ = "?"
 	}
 	if typ != "CustomUtterance" {
 		return typ
 	}
-	var phrases []string
-	if u := str(field(t, "payload", "utterance")); u != "" {
-		phrases = append(phrases, u)
-	}
-	for _, u := range items(field(t, "payload", "utterances")) {
-		if s := str(u); s != "" {
-			phrases = append(phrases, s)
-		}
-	}
+	phrases := t.phrases()
 	if len(phrases) == 0 {
 		return typ
 	}
 	return typ + ` "` + strings.Join(phrases, `" / "`) + `"`
+}
+
+// phrases are the phrases of a CustomUtterance trigger; none for any other.
+func (t wireTrigger) phrases() []string {
+	if t.Type != "CustomUtterance" {
+		return nil
+	}
+	var out []string
+	if t.Payload.Utterance != "" {
+		out = append(out, string(t.Payload.Utterance))
+	}
+	for _, u := range t.Payload.Utterances {
+		if u != "" {
+			out = append(out, string(u))
+		}
+	}
+	return out
+}
+
+// ResolveRoutine picks the routine arg names: its exact automation id, or
+// its exact name or one of its phrases in any case, as alexapy's
+// run_routine matches.
+func ResolveRoutine(arg string, rs []Routine) (Routine, error) {
+	cands := make([]Candidate, len(rs))
+	for i, r := range rs {
+		cands[i] = Candidate{IDs: []string{r.AutomationID}, Names: append([]string{r.Name}, r.Phrases...), Label: r.Name}
+	}
+	i, err := Resolve("routine", arg, cands, MatchExact)
+	if err != nil {
+		return Routine{}, err
+	}
+	return rs[i], nil
 }
 
 // DeleteRoutine deletes an automation. Experimental: the input shape

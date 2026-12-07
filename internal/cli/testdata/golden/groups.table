@@ -1,0 +1,15 @@
+NAME       ID        COUNT  MEMBERS
+Name 1105  non-1106  2      Name 1042, Name 841
+Name 1107  non-1108  4      Name 28, Name 508, Name 255, Name 171
+Name 245   non-1109  1      Name 234
+Name 1110  non-1111  1      Name 38
+Name 1112  non-1113  1      Name 878
+Name 1114  non-1115  1      Name 987
+Name 1116  non-1117  2      Name 903, Name 498
+Name 1118  non-1119  1      Name 933
+Name 1120  non-1121  4      Name 28, Name 400, Name 4, Name 395
+Name 1122  non-1123  2      s0487, Name 952
+Name 1124  non-1125  3      Name 1029, Name 264, Name 857
+Name 1126  non-1127  2      Name 928, Name 816
+Name 1128  non-1129  1      Name 157
+--- stderr

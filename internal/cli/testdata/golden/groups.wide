@@ -1,0 +1,15 @@
+NAME       ID                                   COUNT  MEMBER IDS                                                                                                                   MEMBERS
+Name 1105  amzn1.alexa.endpointGroup.anon-1106  2      amzn1.alexa.endpoint.anon-1041,amzn1.alexa.endpoint.anon-0840                                                                Name 1042, Name 841
+Name 1107  amzn1.alexa.endpointGroup.anon-1108  4      amzn1.alexa.endpoint.anon-0027,amzn1.alexa.endpoint.anon-0507,amzn1.alexa.endpoint.anon-0254,amzn1.alexa.endpoint.anon-0170  Name 28, Name 508, Name 255, Name 171
+Name 245   amzn1.alexa.endpointGroup.anon-1109  1      amzn1.alexa.endpoint.anon-0233                                                                                               Name 234
+Name 1110  amzn1.alexa.endpointGroup.anon-1111  1      amzn1.alexa.endpoint.anon-0037                                                                                               Name 38
+Name 1112  amzn1.alexa.endpointGroup.anon-1113  1      amzn1.alexa.endpoint.anon-0877                                                                                               Name 878
+Name 1114  amzn1.alexa.endpointGroup.anon-1115  1      amzn1.alexa.endpoint.anon-0986                                                                                               Name 987
+Name 1116  amzn1.alexa.endpointGroup.anon-1117  2      amzn1.alexa.endpoint.anon-0902,amzn1.alexa.endpoint.anon-0497                                                                Name 903, Name 498
+Name 1118  amzn1.alexa.endpointGroup.anon-1119  1      amzn1.alexa.endpoint.anon-0932                                                                                               Name 933
+Name 1120  amzn1.alexa.endpointGroup.anon-1121  4      amzn1.alexa.endpoint.anon-0027,amzn1.alexa.endpoint.anon-0399,amzn1.alexa.endpoint.anon-0003,amzn1.alexa.endpoint.anon-0394  Name 28, Name 400, Name 4, Name 395
+Name 1122  amzn1.alexa.endpointGroup.anon-1123  2      amzn1.alexa.endpoint.anon-0990,amzn1.alexa.endpoint.anon-0951                                                                s0487, Name 952
+Name 1124  amzn1.alexa.endpointGroup.anon-1125  3      amzn1.alexa.endpoint.anon-1028,amzn1.alexa.endpoint.anon-0263,amzn1.alexa.endpoint.anon-0856                                 Name 1029, Name 264, Name 857
+Name 1126  amzn1.alexa.endpointGroup.anon-1127  2      amzn1.alexa.endpoint.anon-0927,amzn1.alexa.endpoint.anon-0815                                                                Name 928, Name 816
+Name 1128  amzn1.alexa.endpointGroup.anon-1129  1      amzn1.alexa.endpoint.anon-0156                                                                                               Name 157
+--- stderr

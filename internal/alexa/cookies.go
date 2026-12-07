@@ -86,3 +86,19 @@ func selectCookies(cookies []Cookie, domain string, now time.Time) []Cookie {
 	}
 	return out
 }
+
+// CookieMeta describes a cookie the client sends, without its value.
+type CookieMeta struct {
+	Name string
+	// Expires is a Unix time; 0 marks a session cookie.
+	Expires int64
+}
+
+// Cookies lists the cookies the client sends, without their values.
+func (c *Client) Cookies() []CookieMeta {
+	out := make([]CookieMeta, 0, len(c.cookies))
+	for _, ck := range c.cookies {
+		out = append(out, CookieMeta{Name: ck.Name, Expires: ck.Expires})
+	}
+	return out
+}

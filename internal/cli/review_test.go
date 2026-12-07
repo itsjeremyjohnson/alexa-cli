@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -73,8 +75,8 @@ func TestRenameExactMatchesOnTwoDifferentDevicesIsUsageError(t *testing.T) {
 		`[{"endpointId":"amzn1.alexa.endpoint.den","friendlyName":"Den"}]`,
 		`[{"accountName":"den","serialNumber":"G0DEN","deviceType":"T","deviceAccountId":"A"}]`)
 	code, _, stderr := run(base, "devices", "rename", "Den", "New")
-	want := "alexa: \"Den\" exactly names 2 different devices; pass an endpoint id or a serial number:\n" +
-		"  endpoint \"Den\" (amzn1.alexa.endpoint.den)\n  Alexa device \"den\" (G0DEN)\n"
+	want := "alexa: \"Den\" exactly names 2 devices; pass an id:\n" +
+		"  G0DEN  den (Alexa device)\n  amzn1.alexa.endpoint.den  Den\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
@@ -89,7 +91,7 @@ func TestRenamePartialMatchInEachInventoryIsAmbiguous(t *testing.T) {
 		`[{"accountName":"Office Echo","serialNumber":"G0OFF","deviceType":"T","deviceAccountId":"A"}]`)
 	code, _, stderr := run(base, "devices", "rename", "office", "New")
 	want := "alexa: \"office\" matches 2 devices; use an id or a longer name:\n" +
-		"  endpoint \"Office Lamp\" (amzn1.alexa.endpoint.lamp)\n  Alexa device \"Office Echo\" (G0OFF)\n"
+		"  G0OFF  Office Echo (Alexa device)\n  amzn1.alexa.endpoint.lamp  Office Lamp\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
@@ -126,17 +128,26 @@ func TestSecretValuesAreRedactedFromAllOutput(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{"server error body", []string{"session check"}, 400, "bad cookie " + sessionSecret, 1,
+		{"server error body", []string{"endpoints"}, 400, "bad cookie " + sessionSecret, 1,
 			"", "alexa: GET /api/endpoints: HTTP 400: bad cookie [redacted]\n"},
 		{"graphql error message", []string{"groups list"}, 200,
 			`{"data":null,"errors":[{"message":"cookie ` + sessionSecret + ` rejected"}]}`, 1,
 			"", "alexa: graphql listDeviceGroups: cookie [redacted] rejected\n"},
 		{"table output", []string{"groups list"}, 200,
 			`{"data":{"listDeviceGroups":{"deviceGroups":[{"id":"g1","friendlyName":{"value":{"text":"` + sessionSecret + `"}}}]}}}`, 0,
-			"GROUP ID  NAME        COUNT  MEMBERS  MEMBER IDS\ng1        [redacted]  0      -        -\n", ""},
+			"NAME        ID  COUNT  MEMBERS\n[redacted]  g1  0      -\n", ""},
 		{"json output", []string{"groups list", "--json"}, 200,
 			`{"data":{"listDeviceGroups":{"deviceGroups":[{"id":"g1","friendlyName":{"value":{"text":"` + sessionSecret + `"}}}]}}}`, 0,
+			"{\n  \"schema\": 1,\n  \"groups\": [\n    {\n      \"id\": \"g1\",\n      \"name\": \"[redacted]\",\n      \"members\": []\n    }\n  ]\n}\n", ""},
+		{"raw output", []string{"groups list", "--raw"}, 200,
+			`{"data":{"listDeviceGroups":{"deviceGroups":[{"id":"g1","friendlyName":{"value":{"text":"` + sessionSecret + `"}}}]}}}`, 0,
 			"{\n  \"listDeviceGroups\": {\n    \"deviceGroups\": [\n      {\n        \"id\": \"g1\",\n        \"friendlyName\": {\n          \"value\": {\n            \"text\": \"[redacted]\"\n          }\n        }\n      }\n    ]\n  }\n}\n", ""},
+		{"jsonl output", []string{"groups list", "-o", "jsonl"}, 200,
+			`{"data":{"listDeviceGroups":{"deviceGroups":[{"id":"g1","friendlyName":{"value":{"text":"` + sessionSecret + `"}}}]}}}`, 0,
+			"{\"id\":\"g1\",\"name\":\"[redacted]\",\"members\":[]}\n", ""},
+		{"tsv output", []string{"groups list", "-o", "tsv"}, 200,
+			`{"data":{"listDeviceGroups":{"deviceGroups":[{"id":"g1","friendlyName":{"value":{"text":"` + sessionSecret + `"}}}]}}}`, 0,
+			"name\tid\tcount\tmember_ids\tmembers\n[redacted]\tg1\t0\t-\t-\n", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,11 +166,33 @@ func TestSecretValuesAreRedactedFromAllOutput(t *testing.T) {
 	}
 }
 
-func TestCookieFileWithNoUsableCookieExits2BeforeAnyRequest(t *testing.T) {
+// wantSignInSteps is what an authentication failure prints for amazon.com.
+const wantSignInSteps = "  1. Sign in at https://alexa.amazon.com in a browser.\n" +
+	"  2. Open DevTools, Network tab, and reload. Right-click a request to the\n" +
+	"     Alexa site and choose Copy as cURL (bash).\n" +
+	"  3. pbpaste | alexa cookies import   (Linux: xclip -selection clipboard -o | ...)\n" +
+	"  4. alexa auth status\n"
+
+// privateCopy copies a testdata file to a 0600 file, so the permission
+// warning does not depend on how Git checked it out.
+func privateCopy(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), filepath.Base(path))
+	if err := os.WriteFile(out, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestCookieFileWithNoUsableCookieExits4BeforeAnyRequest(t *testing.T) {
 	f, base := newFake(t)
-	code, _, stderr := runRaw("--base-url", base, "--cookies", "testdata/stale.cookies", "routines", "list")
-	want := "alexa: no usable cookies: every cookie was expired or for a domain other than amazon.com; sign in at https://alexa.amazon.com in a browser and run alexa cookies import again\n"
-	if code != 2 || stderr != want {
+	code, _, stderr := runRaw("--base-url", base, "--cookies", privateCopy(t, "testdata/stale.cookies"), "routines", "list")
+	want := "alexa: no usable cookies: every cookie was expired or for a domain other than amazon.com. Sign in again:\n" + wantSignInSteps
+	if code != 4 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
 	if len(f.requests) != 0 {
@@ -167,12 +200,12 @@ func TestCookieFileWithNoUsableCookieExits2BeforeAnyRequest(t *testing.T) {
 	}
 }
 
-func TestPostingCommandWithoutCSRFExits2BeforeAnyRequest(t *testing.T) {
+func TestPostingCommandWithoutCSRFExits4BeforeAnyRequest(t *testing.T) {
 	for _, args := range [][]string{{"groups", "list"}, {"devices", "list"}, {"groups", "create", "Den"}} {
 		f, base := newFake(t)
 		code, _, stderr := runRaw(append([]string{"--base-url", base, "--cookie", "session-id=1"}, args...)...)
-		want := "alexa: this command sends a POST or PUT to Alexa and needs a csrf cookie; sign in at https://alexa.amazon.com in a browser and run alexa cookies import again with a request copied from that site\n"
-		if code != 2 || stderr != want {
+		want := "alexa: this command sends a POST or PUT to Alexa and needs a csrf cookie. Sign in again, copying a request from the Alexa site:\n" + wantSignInSteps
+		if code != 4 || stderr != want {
 			t.Errorf("%v: code=%d stderr=%q", args, code, stderr)
 		}
 		if len(f.requests) != 0 {
@@ -184,21 +217,21 @@ func TestPostingCommandWithoutCSRFExits2BeforeAnyRequest(t *testing.T) {
 func TestGetOnlyCommandRunsWithoutCSRF(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, stderr := runRaw("--base-url", base, "--cookie", "session-id=1", "devices", "list", "--alexa")
-	if want := "SERIAL  NAME          DEVICE TYPE\nG090XX  Kitchen Echo  A3S5BH2HU6VAYF\n"; code != 0 || stdout != want {
+	if want := "NAME          FAMILY  ONLINE  ID\nKitchen Echo  -       -       G090XX\n"; code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 
-func TestUnauthorizedWithTruncatedBodyReportsExpiredSession(t *testing.T) {
+func TestUnauthorizedWithTruncatedBodyExits4WithSignInSteps(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "1000")
 		w.WriteHeader(http.StatusUnauthorized)
 		io.WriteString(w, "short")
 	}))
 	defer srv.Close()
-	code, _, stderr := run(srv.URL, "session", "check")
-	want := "alexa: session expired or invalid; sign in at https://alexa.amazon.com in a browser and run alexa cookies import again\n"
-	if code != 1 || stderr != want {
+	code, _, stderr := run(srv.URL, "endpoints")
+	want := "alexa: session expired or invalid (Amazon answered with a redirect or HTTP 401). To sign in again:\n" + wantSignInSteps
+	if code != 4 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
 }
@@ -207,7 +240,7 @@ func TestJSONOutputOfInvalidBodyFailsWithoutPrinting(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/devices-v2/device?cached=false"] = "<html>not json</html>"
 	code, stdout, stderr := run(base, "devices", "list", "--alexa", "--json")
-	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "alexa: response is not valid JSON") {
+	if code != 1 || stdout != "" || stderr != "alexa: GET /api/devices-v2/device?cached=false: response is not a device list\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -221,11 +254,13 @@ func TestEndpointsJSONFailsWhenWebsiteAPIURLMissing(t *testing.T) {
 	}
 }
 
-func TestSessionCheckJSONPrintsOK(t *testing.T) {
+func TestSessionCheckIsAnAliasOfAuthStatus(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
 	code, stdout, _ := run(base, "session", "check", "--json")
-	if code != 0 || stdout != "{\n  \"ok\": true\n}\n" {
+	want := "{\n  \"schema\": 1,\n  \"ok\": true,\n  \"profile\": null,\n  \"domain\": \"amazon.com\",\n  \"cookie_file\": null,\n" +
+		"  \"cookie_count\": 1,\n  \"csrf\": true,\n  \"imported_at\": null,\n  \"earliest_expiry\": null,\n  \"read\": true,\n  \"write_auth\": true\n}\n"
+	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=%q", code, stdout)
 	}
 }
@@ -350,7 +385,7 @@ func TestCookieFileValueIsRedactedEvenInEarlyErrors(t *testing.T) {
 
 func TestWhitespaceCookieValueDoesNotCorruptJSON(t *testing.T) {
 	_, base := newFake(t)
-	code, stdout, _ := run(base, "groups", "list", "--json", "--cookie", "pad=        ")
+	code, stdout, _ := run(base, "groups", "list", "--raw", "--cookie", "pad=        ")
 	if code != 0 || !json.Valid([]byte(stdout)) {
 		t.Fatalf("code=%d stdout=%q", code, stdout)
 	}
@@ -366,7 +401,7 @@ func TestDeeplyNestedJSONFailsFastWithDepthMessage(t *testing.T) {
 	f.rest["GET /api/behaviors/v2/automations?limit=1000"] = body
 	// The exact message proves the decoder stopped at the depth limit instead
 	// of walking the leaves; a wall-clock bound would flake under -race.
-	code, stdout, stderr := run(base, "routines", "list", "--json")
+	code, stdout, stderr := run(base, "routines", "list", "--raw")
 	if code != 1 || stdout != "" || stderr != "alexa: response nests deeper than 32 levels; not printed as JSON\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -375,7 +410,7 @@ func TestDeeplyNestedJSONFailsFastWithDepthMessage(t *testing.T) {
 func TestJSONIndentationStopsGrowingPastSixteenLevels(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/behaviors/v2/automations?limit=1000"] = strings.Repeat("[", 20) + "1" + strings.Repeat("]", 20)
-	code, stdout, _ := run(base, "routines", "list", "--json")
+	code, stdout, _ := run(base, "routines", "list", "--raw")
 	if code != 0 || !json.Valid([]byte(stdout)) {
 		t.Fatalf("code=%d stdout=%q", code, stdout)
 	}
@@ -398,8 +433,8 @@ func TestSessionCheckFailsWithoutWebsiteAPIURL(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"other":"x"}`
 	f.rest["GET /api/ping"] = "pong"
-	code, stdout, stderr := run(base, "session", "check")
-	if code != 1 || stdout != "" || stderr != "alexa: GET /api/endpoints: response has no websiteApiUrl\n" {
+	code, stdout, stderr := run(base, "auth", "status", "--fields", "read,write_auth")
+	if code != 1 || stdout != "READ   WRITE-AUTH\nfalse  false\n" || stderr != "alexa: GET /api/endpoints: response has no websiteApiUrl\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -407,8 +442,10 @@ func TestSessionCheckFailsWithoutWebsiteAPIURL(t *testing.T) {
 func TestSessionCheckOKUsesEndpointsNotPing(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
-	code, stdout, _ := run(base, "session", "check")
-	if code != 0 || stdout != "session ok\n" {
+	code, stdout, _ := run(base, "auth", "status")
+	want := "Profile:     -\nDomain:      amazon.com\nCookie file: -\nCookies:     1\ncsrf:        present\nImported:    -\n" +
+		"Expires:     no fixed expiry (session cookies)\nRead:        ok\nWrite-auth:  ok\n"
+	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=%q", code, stdout)
 	}
 	if f.find("GET /api/ping") != nil {
@@ -423,7 +460,7 @@ func TestDevicesListOmitsLongApplianceIDButResolvesIt(t *testing.T) {
 	 {"endpointId":"amzn1.alexa.endpoint.fan","friendlyName":"Fan","isEnabled":null,"legacyAppliance":{"applianceId":"` + long + `"}}]}}}`
 	f.graphql["addDevicesToGroup"] = `{"data":{"updateDeviceGroup":{"deviceGroup":{"id":"amzn1.alexa.group.living"}}}}`
 	code, stdout, _ := run(base, "devices", "list")
-	want := "ENDPOINT ID               NAME  CATEGORIES  ENABLED  SERIAL\namzn1.alexa.endpoint.fan  Fan   -           -        -\n"
+	want := "NAME  ID        ENABLED  CATEGORIES\nFan   oint.fan  -        -\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=%q", code, stdout)
 	}
@@ -439,7 +476,7 @@ func TestRoutinesListEmptyBodyIsAnEmptyTable(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/behaviors/v2/automations?limit=1000"] = ""
 	code, stdout, stderr := run(base, "routines", "list")
-	if code != 0 || stdout != "AUTOMATION ID  STATUS  NAME  TRIGGER\n" {
+	if code != 0 || stdout != "NAME  STATUS  ID  TRIGGER\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -448,7 +485,7 @@ func TestRoutinesListEmptyBodyIsEmptyJSONArray(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/behaviors/v2/automations?limit=1000"] = ""
 	code, stdout, stderr := run(base, "routines", "list", "--json")
-	if code != 0 || stdout != "[]\n" {
+	if code != 0 || stdout != "{\n  \"schema\": 1,\n  \"routines\": []\n}\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

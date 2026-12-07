@@ -24,7 +24,19 @@ type fakeAlexa struct {
 	requests []request
 	rest     map[string]string // "METHOD /path" -> body
 	graphql  map[string]string // operationName -> body
+	// summary, when set, answers the CustomerSmartHome summary document;
+	// graphql["CustomerSmartHome"] then answers only the full one.
+	summary string
+	// before, when set, runs for each request before it is answered.
+	before func(request)
+	// accept maps "METHOD /path" to the Accept header it requires; any
+	// other Accept gets HTTP 400 with an empty body, as skills-store does.
+	accept map[string]string
 }
+
+// isFullEndpointsQuery tells the full CustomerSmartHome document from the
+// summary: only the full one selects legacyAppliance.applianceTypes.
+func isFullEndpointsQuery(body string) bool { return strings.Contains(body, "applianceTypes") }
 
 func (f *fakeAlexa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
@@ -41,8 +53,17 @@ func (f *fakeAlexa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
 	f.mu.Unlock()
+	if f.before != nil {
+		f.before(req)
+	}
+	if want, ok := f.accept[r.Method+" "+req.Path]; ok && r.Header.Get("Accept") != want {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	var ok bool
-	if req.Operation != "" {
+	if req.Operation == "CustomerSmartHome" && f.summary != "" && !isFullEndpointsQuery(req.Body) {
+		reply, ok = f.summary, true
+	} else if req.Operation != "" {
 		reply, ok = f.graphql[req.Operation]
 	} else {
 		reply, ok = f.rest[r.Method+" "+req.Path]
@@ -104,29 +125,6 @@ func run(base string, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-func TestResolveAcceptsIDExactNameAndUniqueSubstring(t *testing.T) {
-	cands := []candidate{
-		{ids: []string{"g1"}, name: "Kitchen"},
-		{ids: []string{"g2"}, name: "Kitchen Nook"},
-		{ids: []string{"g3"}, name: "Living Room"},
-	}
-	for arg, want := range map[string]string{"g2": "g2", "KITCHEN": "g1", "living": "g3", "nook": "g2"} {
-		got, err := resolve("group", arg, cands, matchSubstring)
-		if err != nil || got.id() != want {
-			t.Errorf("resolve(%q) = %q, %v; want %q", arg, got.id(), err, want)
-		}
-	}
-}
-
-func TestResolveAmbiguousSubstringListsCandidates(t *testing.T) {
-	cands := []candidate{{ids: []string{"g1"}, name: "Upstairs Bath"}, {ids: []string{"g2"}, name: "Downstairs Bath"}}
-	_, err := resolve("group", "bath", cands, matchSubstring)
-	want := "\"bath\" matches 2 groups; use an id or a longer name:\n  g1  Upstairs Bath\n  g2  Downstairs Bath"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestGroupNotFoundIsUsageError(t *testing.T) {
 	f, base := newFake(t)
 	code, _, stderr := run(base, "groups", "rename", "garage", "Shop")
@@ -138,10 +136,10 @@ func TestGroupNotFoundIsUsageError(t *testing.T) {
 	}
 }
 
-func TestDeleteWithoutYesSendsNoMutationAndExits2(t *testing.T) {
+func TestDeleteWithoutYesSendsNoMutationAndExits3(t *testing.T) {
 	f, base := newFake(t)
 	code, stdout, _ := run(base, "groups", "delete", "amzn1.alexa.group.kitchen")
-	if code != 2 {
+	if code != 3 {
 		t.Fatalf("code = %d", code)
 	}
 	if want := "Target group: \"Kitchen\" (amzn1.alexa.group.kitchen)\nWould delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n"; stdout != want {
@@ -213,10 +211,10 @@ func TestDevicesListShowsEndpointTable(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, _ := run(base, "devices", "list")
 	want := "" +
-		"ENDPOINT ID                NAME          CATEGORIES       ENABLED  SERIAL\n" +
-		"amzn1.alexa.endpoint.lamp  Kitchen Lamp  LIGHT            true     -\n" +
-		"amzn1.alexa.endpoint.plug  Coffee Plug   SMARTPLUG,OTHER  false    -\n" +
-		"amzn1.alexa.endpoint.echo  Kitchen Echo  -                -        G090XX\n"
+		"NAME          ID        ENABLED  CATEGORIES\n" +
+		"Kitchen Lamp  int.lamp  true     LIGHT\n" +
+		"Coffee Plug   int.plug  false    SMARTPLUG,OTHER\n" +
+		"Kitchen Echo  int.echo  -        -\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
@@ -228,16 +226,16 @@ func TestRoutinesListShowsUtteranceTrigger(t *testing.T) {
 	 "triggers":[{"type":"CustomUtterance","payload":{"utterances":["good night","bedtime"]}}],"sequence":{}}]`
 	code, stdout, _ := run(base, "routines", "list")
 	want := "" +
-		"AUTOMATION ID               STATUS   NAME        TRIGGER\n" +
-		"amzn1.alexa.automation.abc  ENABLED  Good night  CustomUtterance \"good night\" / \"bedtime\"\n"
+		"NAME        STATUS   ID        TRIGGER\n" +
+		"Good night  ENABLED  tion.abc  CustomUtterance \"good night\" / \"bedtime\"\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
 }
 
-func TestGroupsListJSONPrintsRawData(t *testing.T) {
+func TestGroupsListRawPrintsAmazonData(t *testing.T) {
 	_, base := newFake(t)
-	code, stdout, _ := run(base, "groups", "list", "--json")
+	code, stdout, _ := run(base, "groups", "list", "--raw")
 	var got struct {
 		ListDeviceGroups struct {
 			DeviceGroups []struct{ ID string }
@@ -255,8 +253,8 @@ func TestGlobalFlagsAfterSubcommandWork(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
 	var out bytes.Buffer
-	code := Run([]string{"session", "check", "--cookie", "csrf=tok", "--base-url", base}, strings.NewReader(""), &out, io.Discard, func(string) string { return "" })
-	if code != 0 || out.String() != "session ok\n" {
+	code := Run([]string{"endpoints", "--cookie", "csrf=tok", "--base-url", base}, strings.NewReader(""), &out, io.Discard, func(string) string { return "" })
+	if code != 0 || out.String() != "https://na-api-alexa.amazon.com\n" {
 		t.Errorf("code=%d out=%q", code, out.String())
 	}
 }
@@ -336,9 +334,9 @@ func TestGroupsListShowsMemberNames(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, _ := run(base, "groups", "list")
 	want := "" +
-		"GROUP ID                   NAME         COUNT  MEMBERS          MEMBER IDS\n" +
-		"amzn1.alexa.group.kitchen  Kitchen      2      Kitchen Lamp, -  amzn1.alexa.endpoint.lamp,amzn1.alexa.endpoint.echo\n" +
-		"amzn1.alexa.group.living   Living Room  0      -                -\n"
+		"NAME         ID        COUNT  MEMBERS\n" +
+		"Kitchen      .kitchen  2      Kitchen Lamp, -\n" +
+		"Living Room  p.living  0      -\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
@@ -399,7 +397,7 @@ func TestGroupsDeleteAcceptsExactNameInAnyCase(t *testing.T) {
 func TestRefusalWithJSONKeepsStdoutEmpty(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, stderr := run(base, "groups", "delete", "amzn1.alexa.group.kitchen", "--json")
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "Would delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n") {
+	if code != 3 || stdout != "" || !strings.Contains(stderr, "Would delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n") {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -457,7 +455,10 @@ func TestAlexaDeviceWithoutEndpointIsUsageErrorAndSendsNothing(t *testing.T) {
 func TestPartialAlexaDeviceNameRefusedUnderExactMatching(t *testing.T) {
 	f, base := echoFake(t)
 	code, _, stderr := run(base, "devices", "deregister", "echo dot", "--yes")
-	want := "alexa: \"echo dot\" is not an exact Alexa device id or name; this command needs one. Names containing it:\n  G090XX  Jeremy's Echo Dot\n"
+	// The Echo Dot and endpoint amzn1.alexa.endpoint.echo carry the same
+	// serial, so they are one device; it matches on either name.
+	want := "alexa: \"echo dot\" is not an exact device id or name; this command needs one. Names containing it:\n" +
+		"  amzn1.alexa.endpoint.echo  Kitchen Echo, Alexa device \"Jeremy's Echo Dot\"\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}

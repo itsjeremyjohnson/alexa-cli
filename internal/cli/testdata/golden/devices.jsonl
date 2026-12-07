@@ -1,0 +1,53 @@
+{"id":"amzn1.alexa.endpoint.anon-0003","name":"Name 4","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1120"]}
+{"id":"amzn1.alexa.endpoint.anon-0027","name":"Name 28","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1107","Name 1120"]}
+{"id":"amzn1.alexa.endpoint.anon-0032","name":"Name 33","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0037","name":"Name 38","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000039","family":null,"groups":["Name 1110"]}
+{"id":"amzn1.alexa.endpoint.anon-0116","name":"Name 117","kind":"endpoint","categories":["SWITCH"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0130","name":"Name 131","kind":"endpoint","categories":["MOTION_SENSOR"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0138","name":"Name 139","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0156","name":"Name 157","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000158","family":null,"groups":["Name 1128"]}
+{"id":"amzn1.alexa.endpoint.anon-0170","name":"Name 171","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000172","family":null,"groups":["Name 1107"]}
+{"id":"amzn1.alexa.endpoint.anon-0180","name":"Name 181","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0191","name":"Name 192","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000193","family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0233","name":"Name 234","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 245"]}
+{"id":"amzn1.alexa.endpoint.anon-0247","name":"Name 248","kind":"endpoint","categories":["TEMPERATURE_SENSOR"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0254","name":"Name 255","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1107"]}
+{"id":"amzn1.alexa.endpoint.anon-0263","name":"Name 264","kind":"endpoint","categories":["OTHER","ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000265","family":null,"groups":["Name 1124"]}
+{"id":"amzn1.alexa.endpoint.anon-0389","name":"Name 390","kind":"endpoint","categories":["SWITCH"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0394","name":"Name 395","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1120"]}
+{"id":"amzn1.alexa.endpoint.anon-0399","name":"Name 400","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1120"]}
+{"id":"amzn1.alexa.endpoint.anon-0409","name":"Name 410","kind":"endpoint","categories":["TEMPERATURE_SENSOR"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0415","name":"Name 416","kind":"endpoint","categories":["SWITCH"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0430","name":"Name 431","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0440","name":"Name 441","kind":"endpoint","categories":["PRINTER"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0491","name":"Name 492","kind":"endpoint","categories":["SPEAKER"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0497","name":"Name 498","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1116"]}
+{"id":"amzn1.alexa.endpoint.anon-0507","name":"Name 508","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1107"]}
+{"id":"amzn1.alexa.endpoint.anon-0512","name":"Name 513","kind":"endpoint","categories":["SWITCH"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0517","name":"Name 518","kind":"endpoint","categories":["WASHER"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0804","name":"Name 805","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0809","name":"Name 810","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0815","name":"Name 816","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1126"]}
+{"id":"amzn1.alexa.endpoint.anon-0820","name":"Name 821","kind":"endpoint","categories":["TEMPERATURE_SENSOR"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0840","name":"Name 841","kind":"endpoint","categories":["FAN"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1105"]}
+{"id":"amzn1.alexa.endpoint.anon-0856","name":"Name 857","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1124"]}
+{"id":"amzn1.alexa.endpoint.anon-0862","name":"Name 863","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0867","name":"Name 868","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0877","name":"Name 878","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1112"]}
+{"id":"amzn1.alexa.endpoint.anon-0887","name":"Name 888","kind":"endpoint","categories":["OVEN"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0902","name":"Name 903","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1116"]}
+{"id":"amzn1.alexa.endpoint.anon-0922","name":"Name 923","kind":"endpoint","categories":["MOTION_SENSOR"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-0927","name":"Name 928","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1126"]}
+{"id":"amzn1.alexa.endpoint.anon-0932","name":"Name 933","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1118"]}
+{"id":"amzn1.alexa.endpoint.anon-0951","name":"Name 952","kind":"endpoint","categories":["DRYER"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1122"]}
+{"id":"amzn1.alexa.endpoint.anon-0986","name":"Name 987","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1114"]}
+{"id":"amzn1.alexa.endpoint.anon-0990","name":"s0487","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00000991","family":null,"groups":["Name 1122"]}
+{"id":"amzn1.alexa.endpoint.anon-1001","name":"SER00001002","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-1006","name":"Name 1007","kind":"endpoint","categories":["CAMERA"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-1019","name":"Name 1020","kind":"endpoint","categories":["TV"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-1028","name":"Name 1029","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00001030","family":null,"groups":["Name 1124"]}
+{"id":"amzn1.alexa.endpoint.anon-1041","name":"Name 1042","kind":"endpoint","categories":["SWITCH"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":["Name 1105"]}
+{"id":"amzn1.alexa.endpoint.anon-1046","name":"Name 1047","kind":"endpoint","categories":["LIGHT"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":null,"family":null,"groups":[]}
+{"id":"amzn1.alexa.endpoint.anon-1050","name":"Name 1051","kind":"endpoint","categories":["ALEXA_VOICE_ENABLED"],"enabled":true,"online":null,"reachability":"REACHABLE","serial":"SER00001052","family":null,"groups":[]}
+--- stderr
+25 scene/activity triggers hidden; use --all

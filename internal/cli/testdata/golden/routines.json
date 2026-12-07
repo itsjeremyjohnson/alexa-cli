@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "routines": [
+    {
+      "id": "amzn1.alexa.automation.11111111-aaaa-bbbb-cccc-000000000001",
+      "name": "Good night",
+      "status": "ENABLED",
+      "triggers": [
+        "CustomUtterance \"good night\" / \"bedtime\""
+      ]
+    },
+    {
+      "id": "amzn1.alexa.automation.11111111-aaaa-bbbb-cccc-000000000002",
+      "name": "Sunrise",
+      "status": "DISABLED",
+      "triggers": [
+        "Schedule"
+      ]
+    }
+  ]
+}
+--- stderr
