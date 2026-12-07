@@ -1,0 +1,11 @@
+# Browser session cookies. Never commit a real cookie file.
+cookies.txt
+*.cookies
+!internal/cli/testdata/*.cookies
+
+# Build output
+/alexa
+/dist/
+
+.DS_Store
+.env

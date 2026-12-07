@@ -1,0 +1,5 @@
+# Netscape HTTP Cookie File
+.amazon.com	TRUE	/	TRUE	1000	session-id	expired-long-ago
+#HttpOnly_.amazon.com	TRUE	/	TRUE	1000	csrf	expired-csrf-value
+.amazon.co.uk	TRUE	/	TRUE	4102444800	session-id	other-domain-value
+.example.com	TRUE	/	TRUE	0	csrf	not-amazon-value

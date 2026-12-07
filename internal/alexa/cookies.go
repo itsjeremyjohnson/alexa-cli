@@ -1,0 +1,78 @@
+package alexa
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Cookie is one browser cookie. Expires is a Unix time; 0 marks a session
+// cookie, which is always kept.
+type Cookie struct {
+	Domain  string
+	Path    string
+	Name    string
+	Value   string
+	Expires int64
+}
+
+// ParseCookieFile reads a Netscape-format cookies.txt as exported by browser
+// extensions. Lines starting with "#HttpOnly_" are cookie lines; other "#"
+// lines are comments. Errors name the line number but never its content.
+func ParseCookieFile(r io.Reader) ([]Cookie, error) {
+	var out []Cookie
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := strings.TrimRight(sc.Text(), "\r")
+		if strings.HasPrefix(line, "#HttpOnly_") {
+			line = strings.TrimPrefix(line, "#HttpOnly_")
+		} else if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 7 {
+			f = strings.Fields(line)
+		}
+		if len(f) < 6 {
+			return nil, fmt.Errorf("cookies file line %d: expected 7 tab-separated fields", n)
+		}
+		exp, err := strconv.ParseFloat(strings.TrimSpace(f[4]), 64)
+		if err != nil {
+			return nil, fmt.Errorf("cookies file line %d: expiry is not a number", n)
+		}
+		c := Cookie{Domain: f[0], Path: f[2], Expires: int64(exp), Name: f[5]}
+		if len(f) >= 7 {
+			c.Value = strings.Join(f[6:], "\t")
+		}
+		out = append(out, c)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("reading cookies file: %w", err)
+	}
+	return out, nil
+}
+
+// selectCookies keeps the unexpired cookies that belong to domain
+// (for example "amazon.com"): an exact match, a leading-dot match, or any
+// subdomain of it.
+func selectCookies(cookies []Cookie, domain string, now time.Time) []Cookie {
+	domain = strings.ToLower(strings.TrimPrefix(domain, "."))
+	var out []Cookie
+	for _, c := range cookies {
+		d := strings.ToLower(strings.TrimPrefix(c.Domain, "."))
+		if d != domain && !strings.HasSuffix(d, "."+domain) {
+			continue
+		}
+		if c.Expires != 0 && c.Expires <= now.Unix() {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
