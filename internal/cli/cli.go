@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 
@@ -72,6 +74,11 @@ func parseArgs(argv []string) (*options, error) {
 				// use --name=-- to pass it literally.
 				if i+1 >= len(argv) || argv[i+1] == "--" {
 					return o, usagef("flag --%s needs a value", name)
+				}
+				// A following flag is a forgotten value, not the value: taking
+				// it would also drop that flag, such as --yes.
+				if next := argv[i+1]; strings.HasPrefix(next, "--") {
+					return o, usagef("flag --%s needs a value; to pass a value starting with --, write --%s=VALUE", name, name)
 				}
 				i++
 				val = argv[i]
@@ -277,6 +284,15 @@ func newClient(o *options, stderr io.Writer, getenv func(string) string) (*alexa
 	if cfg.Domain == "" {
 		cfg.Domain = getenv("ALEXA_DOMAIN")
 	}
+	if cfg.BaseURL != "" {
+		domain := cfg.Domain
+		if domain == "" {
+			domain = "amazon.com"
+		}
+		if err := checkBaseURL(cfg.BaseURL, domain); err != nil {
+			return nil, err
+		}
+	}
 	if o.verbose {
 		cfg.Verbose = stderr
 	}
@@ -309,4 +325,32 @@ func newClient(o *options, stderr io.Writer, getenv func(string) string) (*alexa
 		return nil, usagef("no cookies: pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value")
 	}
 	return alexa.NewClient(cfg), nil
+}
+
+// checkBaseURL refuses a --base-url that would send the Amazon cookies
+// somewhere other than the Amazon domain or this machine. Loopback hosts may
+// use http, for a local test server or proxy; any other host needs https.
+func checkBaseURL(raw, domain string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return usagef("--base-url must be an http or https URL")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || isLoopbackIP(host) {
+		return nil
+	}
+	if u.Scheme != "https" {
+		return usagef("--base-url must use https unless the host is a loopback address")
+	}
+	domain = strings.ToLower(strings.Trim(domain, "."))
+	if host != domain && !strings.HasSuffix(host, "."+domain) {
+		return usagef("--base-url host %s is not alexa.%s, a subdomain of %s, or a loopback address; your Amazon cookies would be sent to it",
+			host, domain, domain)
+	}
+	return nil
+}
+
+func isLoopbackIP(host string) bool {
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

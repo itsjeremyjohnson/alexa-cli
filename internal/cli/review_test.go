@@ -461,3 +461,57 @@ func TestRoutinesListNonArrayBodyFails(t *testing.T) {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
+
+func TestGroupsReplaceRefusesPartialMemberName(t *testing.T) {
+	f, base := newFake(t)
+	f.graphql["replaceDevicesInGroup"] = `{"data":{"updateDeviceGroup":{"deviceGroup":{"id":"amzn1.alexa.group.living"}}}}`
+	code, _, stderr := run(base, "groups", "replace", "Living Room", "coffee", "--yes")
+	want := "alexa: \"coffee\" is not an exact device id or name; this command needs one. Names containing it:\n" +
+		"  amzn1.alexa.endpoint.plug  Coffee Plug\n"
+	if code != 2 || stderr != want {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+	if f.find("replaceDevicesInGroup") != nil {
+		t.Error("replaceDevicesInGroup was sent")
+	}
+}
+
+func TestBaseURLOutsideAmazonOrLoopbackIsRefusedBeforeAnyRequest(t *testing.T) {
+	for _, tc := range []struct{ url, want string }{
+		{"https://collector.example.net", "alexa: --base-url host collector.example.net is not alexa.amazon.com, a subdomain of amazon.com, or a loopback address; your Amazon cookies would be sent to it\n"},
+		{"https://amazon.com.example.net", "alexa: --base-url host amazon.com.example.net is not alexa.amazon.com, a subdomain of amazon.com, or a loopback address; your Amazon cookies would be sent to it\n"},
+		{"http://alexa.amazon.com", "alexa: --base-url must use https unless the host is a loopback address\n"},
+		{"ftp://127.0.0.1", "alexa: --base-url must be an http or https URL\n"},
+	} {
+		code, stdout, stderr := runRaw("--base-url", tc.url, "--cookie", "csrf=tok", "session", "check")
+		if code != 2 || stdout != "" || stderr != tc.want {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", tc.url, code, stdout, stderr)
+		}
+	}
+}
+
+func TestValueFlagDoesNotSwallowTheNextFlag(t *testing.T) {
+	f, base := newFake(t)
+	code, _, stderr := run(base, "devices", "deregister", "amzn1.alexa.endpoint.plug", "--reason", "--yes")
+	want := "alexa: flag --reason needs a value; to pass a value starting with --, write --reason=VALUE\n"
+	if code != 2 || stderr != want {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+	if len(f.requests) != 0 {
+		t.Errorf("sent %d requests", len(f.requests))
+	}
+}
+
+func TestRoutinesListWarnsWhenThePageIsFull(t *testing.T) {
+	f, base := newFake(t)
+	items := make([]string, 1000)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"automationId":"r%d","name":"R%d","status":"ENABLED"}`, i, i)
+	}
+	f.rest["GET /api/behaviors/v2/automations?limit=1000"] = "[" + strings.Join(items, ",") + "]"
+	code, stdout, stderr := run(base, "routines", "list", "--json")
+	want := "warning: Amazon returned 1000 routines, the most one request returns; the list may be incomplete\n"
+	if code != 0 || !json.Valid([]byte(stdout)) || stderr != want {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+}

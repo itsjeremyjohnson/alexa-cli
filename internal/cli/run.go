@@ -439,7 +439,7 @@ func runGroupsList(a *app, _ []string) error {
 }
 
 func runGroupsCreate(a *app, args []string) error {
-	ids, labels, err := a.resolveMembers(args[1:])
+	ids, labels, err := a.resolveMembers(args[1:], matchSubstring)
 	if err != nil {
 		return err
 	}
@@ -467,10 +467,10 @@ func runGroupsRename(a *app, args []string) error {
 	return a.done(data, "Renamed.")
 }
 
-// resolveMembers resolves device arguments (substring matching allowed),
+// resolveMembers resolves device arguments with the given matching mode,
 // dropping repeats and keeping the first occurrence.
-func (a *app) resolveMembers(args []string) (ids, labels []string, err error) {
-	r := &endpointResolver{a: a, mode: matchSubstring}
+func (a *app) resolveMembers(args []string, mode matchMode) (ids, labels []string, err error) {
+	r := &endpointResolver{a: a, mode: mode}
 	seen := map[string]bool{}
 	for _, m := range args {
 		c, err := r.resolve(m)
@@ -488,14 +488,15 @@ func (a *app) resolveMembers(args []string) (ids, labels []string, err error) {
 }
 
 // groupTarget resolves the group and member arguments of add, remove and
-// replace, printing the resolved target. groupMode sets how the group
-// argument may be matched.
-func (a *app) groupTarget(verb string, args []string, groupMode matchMode) (candidate, []string, []string, error) {
-	g, err := a.resolveGroup(args[0], groupMode)
+// replace, printing the resolved target. mode sets how both the group and
+// the member arguments may be matched; replace uses matchExact because a
+// wrong member silently drops every other device from the group.
+func (a *app) groupTarget(verb string, args []string, mode matchMode) (candidate, []string, []string, error) {
+	g, err := a.resolveGroup(args[0], mode)
 	if err != nil {
 		return candidate{}, nil, nil, err
 	}
-	ids, labels, err := a.resolveMembers(args[1:])
+	ids, labels, err := a.resolveMembers(args[1:], mode)
 	if err != nil {
 		return candidate{}, nil, nil, err
 	}
@@ -572,6 +573,9 @@ func runRoutinesList(a *app, _ []string) error {
 	rs, body, err := a.client.Routines(a.ctx)
 	if err != nil {
 		return err
+	}
+	if len(rs) >= alexa.RoutinesPageLimit {
+		fmt.Fprintf(a.stderr, "warning: Amazon returned %d routines, the most one request returns; the list may be incomplete\n", len(rs))
 	}
 	if a.opts.json {
 		return a.printJSON(body)

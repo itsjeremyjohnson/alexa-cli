@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,10 @@ type Cookie struct {
 	Value   string
 	Expires int64
 }
+
+// maxExpiry is the largest expiry accepted, far past any real cookie (year
+// 5138) and well inside int64.
+const maxExpiry = 1e11
 
 // ParseCookieFile reads a Netscape-format cookies.txt as exported by browser
 // extensions. Lines starting with "#HttpOnly_" are cookie lines; other "#"
@@ -45,6 +50,11 @@ func ParseCookieFile(r io.Reader) ([]Cookie, error) {
 		exp, err := strconv.ParseFloat(strings.TrimSpace(f[4]), 64)
 		if err != nil {
 			return nil, fmt.Errorf("cookies file line %d: expiry is not a number", n)
+		}
+		// Converting NaN, an infinity or a value beyond int64 to int64 gives
+		// an implementation-defined result, so those are refused.
+		if math.IsNaN(exp) || exp < -maxExpiry || exp > maxExpiry {
+			return nil, fmt.Errorf("cookies file line %d: expiry is not a valid Unix time", n)
 		}
 		c := Cookie{Domain: f[0], Path: f[2], Expires: int64(exp), Name: f[5]}
 		if len(f) >= 7 {

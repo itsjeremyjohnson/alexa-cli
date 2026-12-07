@@ -275,22 +275,16 @@ func shellWords(s string) ([]string, error) {
 }
 
 // writeCookieFile writes cookies as a Netscape cookies.txt for .<domain>.
-// Missing parent directories are created with mode 0700; the file ends up
-// 0600 whatever the umask, and an existing file is tightened to 0600 before
-// it is written.
+// Missing parent directories are created with mode 0700. The file is written
+// to a 0600 temporary file in the same directory and renamed over path, so a
+// failed or interrupted write leaves any previous file whole.
 func writeCookieFile(path, domain string, cookies []namedCookie) error {
-	if err := mkdirPrivate(filepath.Dir(path)); err != nil {
+	dir := filepath.Dir(path)
+	if err := mkdirPrivate(dir); err != nil {
 		return err
 	}
-	if st, err := os.Lstat(path); err == nil {
-		if !st.Mode().IsRegular() {
-			return fmt.Errorf("%s exists and is not a regular file; choose another --out", path)
-		}
-		if st.Mode().Perm() != 0o600 {
-			if err := os.Chmod(path, 0o600); err != nil {
-				return fmt.Errorf("tightening %s to mode 0600: %w", path, err)
-			}
-		}
+	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
+		return fmt.Errorf("%s exists and is not a regular file; choose another --out", path)
 	}
 	var b strings.Builder
 	b.WriteString("# Netscape HTTP Cookie File\n# Written by alexa cookies import. This file is a whole Amazon session; keep it private.\n")
@@ -298,10 +292,13 @@ func writeCookieFile(path, domain string, cookies []namedCookie) error {
 	for _, c := range cookies {
 		fmt.Fprintf(&b, ".%s\tTRUE\t/\tTRUE\t%d\t%s\t%s\n", domain, exp, c.name, c.value)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(dir, ".cookies-*.tmp")
 	if err != nil {
 		return fmt.Errorf("writing cookies file: %w", err)
 	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // no-op after a successful rename
+	// CreateTemp's 0600 is narrowed by the umask; set it exactly.
 	if err := f.Chmod(0o600); err != nil {
 		f.Close()
 		return fmt.Errorf("setting mode 0600 on %s: %w", path, err)
@@ -310,7 +307,14 @@ func writeCookieFile(path, domain string, cookies []namedCookie) error {
 		f.Close()
 		return fmt.Errorf("writing cookies file: %w", err)
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("writing cookies file: %w", err)
+	}
 	if err := f.Close(); err != nil {
+		return fmt.Errorf("writing cookies file: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("writing cookies file: %w", err)
 	}
 	return nil

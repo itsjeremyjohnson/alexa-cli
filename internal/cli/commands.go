@@ -106,7 +106,8 @@ never their values, and warns when session-id or csrf is missing.
 
 const globalHelp = `Global flags (before or after the command):
   --domain DOMAIN      Amazon domain (default amazon.com, env ALEXA_DOMAIN)
-  --base-url URL       override https://alexa.<domain>
+  --base-url URL       override https://alexa.<domain>; must be https under
+                       <domain>, or a loopback address
   --cookies FILE       Netscape cookies.txt (default: env ALEXA_COOKIES_FILE,
                        else ~/.config/alexa-cli/cookies.txt)
   --cookie name=value  add a cookie; repeatable
@@ -116,14 +117,16 @@ const globalHelp = `Global flags (before or after the command):
   --yes                confirm a destructive command
   --allow-dms          devices forget: allow a DMS-backed (Echo, Fire TV) device
   --reason TEXT        devices deregister: send deregistrationReason
+                       (a value flag never takes a following --flag; write
+                       --reason=--text for a value starting with --)
   --out FILE           cookies import: file to write
   -h, --help           show help
 
 Names: <device>, <member> and <group> accept an id, an exact name (any
 case), or a unique part of a name. The destructive commands (devices forget,
 devices deregister, groups replace, groups delete) accept only an exact id or
-an exact name (any case) for their target; a partial name is refused and the
-names containing it are listed.
+an exact name (any case) for their target, and groups replace also for its
+members; a partial name is refused and the names containing it are listed.
 
 A <device> that matches no endpoint may also name an Alexa device (Echo,
 Fire TV) by its serial number or Alexa-device name; the tool then uses the
