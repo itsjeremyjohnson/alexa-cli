@@ -158,18 +158,22 @@ type AlexaDevice struct {
 	Language               string
 	// Online is nil when the response has no boolean online field.
 	Online *bool
+	// ClusterMembers are the serial numbers of the Echos in a multi-room
+	// speaker group (family WHA); empty for any other device.
+	ClusterMembers []string `json:",omitempty"`
 }
 
 type wireAlexaDevice struct {
-	AccountName            flexString `json:"accountName"`
-	SerialNumber           flexString `json:"serialNumber"`
-	DeviceType             flexString `json:"deviceType"`
-	DeviceAccountID        flexString `json:"deviceAccountId"`
-	DeviceOwnerCustomerID  flexString `json:"deviceOwnerCustomerId"`
-	DeviceFamily           flexString `json:"deviceFamily"`
-	DeviceTypeFriendlyName flexString `json:"deviceTypeFriendlyName"`
-	Language               flexString `json:"language"`
-	Online                 optBool    `json:"online"`
+	AccountName            flexString   `json:"accountName"`
+	SerialNumber           flexString   `json:"serialNumber"`
+	DeviceType             flexString   `json:"deviceType"`
+	DeviceAccountID        flexString   `json:"deviceAccountId"`
+	DeviceOwnerCustomerID  flexString   `json:"deviceOwnerCustomerId"`
+	DeviceFamily           flexString   `json:"deviceFamily"`
+	DeviceTypeFriendlyName flexString   `json:"deviceTypeFriendlyName"`
+	Language               flexString   `json:"language"`
+	Online                 optBool      `json:"online"`
+	ClusterMembers         []flexString `json:"clusterMembers"`
 }
 
 const alexaDevicesPath = "/devices-v2/device?cached=false"
@@ -207,6 +211,7 @@ func (c *Client) AlexaDevices(ctx context.Context) ([]AlexaDevice, []byte, error
 			DeviceTypeFriendlyName: string(w.DeviceTypeFriendlyName),
 			Language:               string(w.Language),
 			Online:                 w.Online.ptr(),
+			ClusterMembers:         cluster(w.ClusterMembers),
 		})
 	}
 	return out, body, nil
@@ -294,4 +299,14 @@ func (c *Client) WebsiteAPIURL(ctx context.Context) (string, []byte, error) {
 		return "", body, fmt.Errorf("GET /api/endpoints: response has no websiteApiUrl")
 	}
 	return string(resp.WebsiteAPIURL), body, nil
+}
+
+func cluster(ms []flexString) []string {
+	var out []string
+	for _, m := range ms {
+		if m != "" {
+			out = append(out, string(m))
+		}
+	}
+	return out
 }

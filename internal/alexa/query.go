@@ -249,3 +249,15 @@ const queryEndpointFeatures = `query getEndpointFeatures($endpointIds: [String]!
     }
   }
 }`
+
+// mutationSetEndpointFeatures is alexapy's SET_ENDPOINT_FEATURES_MUTATION
+// (alexapy/smart_home_state.py), copied verbatim. It switches power and
+// sets brightness, color and color temperature.
+const mutationSetEndpointFeatures = `mutation setEndpointFeatures($setEndpointFeaturesInput: SetEndpointFeaturesInput!) {
+  setEndpointFeatures(setEndpointFeaturesInput: $setEndpointFeaturesInput) {
+    featureControlResponses {
+      endpointId featureName instance featureOperationName code
+    }
+    errors { code message }
+  }
+}`

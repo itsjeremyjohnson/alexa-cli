@@ -29,6 +29,9 @@ type fakeAlexa struct {
 	summary string
 	// before, when set, runs for each request before it is answered.
 	before func(request)
+	// accept maps "METHOD /path" to the Accept header it requires; any
+	// other Accept gets HTTP 400 with an empty body, as skills-store does.
+	accept map[string]string
 }
 
 // isFullEndpointsQuery tells the full CustomerSmartHome document from the
@@ -52,6 +55,10 @@ func (f *fakeAlexa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if f.before != nil {
 		f.before(req)
+	}
+	if want, ok := f.accept[r.Method+" "+req.Path]; ok && r.Header.Get("Accept") != want {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 	var ok bool
 	if req.Operation == "CustomerSmartHome" && f.summary != "" && !isFullEndpointsQuery(req.Body) {

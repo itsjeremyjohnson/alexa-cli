@@ -303,6 +303,19 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 
 // doAt is do against another base URL, such as the websiteApiUrl host.
 func (c *Client) doAt(ctx context.Context, base, method, path string, body any, idempotent bool) ([]byte, error) {
+	return c.send(ctx, base, method, path, body, idempotent, headers{})
+}
+
+// headers adjust one request. accept, when set, replaces the JSON Accept
+// header. page marks a GET of a web page host other than the Alexa API,
+// such as skills-store: it gets no Origin and no csrf header.
+type headers struct {
+	accept string
+	page   bool
+}
+
+// send is doAt with adjusted headers.
+func (c *Client) send(ctx context.Context, base, method, path string, body any, idempotent bool, h headers) ([]byte, error) {
 	if !idempotent {
 		if c.readOnly {
 			return nil, &ReadOnlyError{Method: method, Path: path}
@@ -323,7 +336,7 @@ func (c *Client) doAt(ctx context.Context, base, method, path string, body any, 
 		attempts = maxAttempts
 	}
 	for n := 1; ; n++ {
-		respBody, err := c.attempt(ctx, base, method, path, payload, n, attempts)
+		respBody, err := c.attempt(ctx, base, method, path, payload, n, attempts, h)
 		if err == nil {
 			return respBody, nil
 		}
@@ -418,7 +431,7 @@ func (t *reqTrace) clientTrace() *httptrace.ClientTrace {
 }
 
 // attempt sends the request once, bounded by the client timeout.
-func (c *Client) attempt(ctx context.Context, base, method, path string, payload []byte, n, of int) ([]byte, error) {
+func (c *Client) attempt(ctx context.Context, base, method, path string, payload []byte, n, of int, h headers) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	reqURL := base + path
@@ -436,13 +449,15 @@ func (c *Client) attempt(ctx context.Context, base, method, path string, payload
 	}
 	origin := "https://alexa." + c.domain
 	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json; charset=UTF-8")
+	req.Header.Set("Accept", firstNonEmpty(h.accept, "application/json; charset=UTF-8"))
 	req.Header.Set("Accept-Language", "en-US")
-	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	req.Header.Set("Referer", origin+"/spa/index.html")
-	req.Header.Set("Origin", origin)
-	if v := c.csrf(); v != "" {
-		req.Header.Set("csrf", v)
+	if !h.page {
+		req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+		req.Header.Set("Origin", origin)
+		if v := c.csrf(); v != "" {
+			req.Header.Set("csrf", v)
+		}
 	}
 	if h := c.cookieHeader(); h != "" {
 		req.Header.Set("Cookie", h)

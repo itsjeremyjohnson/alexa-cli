@@ -57,6 +57,7 @@ var topics = []struct{ name, summary, text string }{
 	{"names", "how <device>, <member> and <group> are matched", namesHelp},
 	{"auth", "signing in, csrf, profiles and session expiry", authHelp},
 	{"exit-codes", "what each exit code means", exitCodesHelp},
+	{"saved", "routines in the config file, for alexa run", ""},
 }
 
 const namesHelp = `<device>, <member> and <group> accept an id, the last 8 or more characters
@@ -72,6 +73,9 @@ The destructive commands (devices forget, devices deregister, groups replace,
 groups delete) accept only an exact id or an exact name (any case) for their
 target, and groups replace also for its members; a partial name or short id
 is refused and the names containing it are listed.
+
+An <echo> argument, --on and --to take an Alexa device by the same rule,
+matched against the Alexa device list only.
 
 An id-shaped argument (amzn1.... or a UUID) that no list shows is used as
 given.
@@ -90,6 +94,10 @@ Profiles: ~/.config/alexa-cli/config.json can name accounts:
 --profile NAME or ALEXA_PROFILE picks one, else "default". A flag beats the
 environment, which beats the profile, which beats the built-in default. A
 profile without "cookies" uses ~/.config/alexa-cli/cookies-<name>.txt.
+
+"echo" in a profile, or at the top level of the file, names the default Echo
+for do, announce, routines run and skills open, such as
+  {"echo": "Office Echo", "profiles": {"uk": {"echo": "Flat Echo"}}}
 
 Every command that contacts Amazon warns on stderr when a session cookie
 expires within 7 days, and when the cookie file is readable by other users.

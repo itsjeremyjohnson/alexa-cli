@@ -49,6 +49,11 @@ func (s *secrets) set(values []string) {
 	}
 }
 
+// add redacts more values from now on, such as a token a response carried.
+func (s *secrets) add(values ...string) {
+	s.set(append(append([]string(nil), s.values...), values...))
+}
+
 func (s *secrets) redact(text string) string {
 	for _, v := range s.values {
 		text = strings.ReplaceAll(text, v, redacted)

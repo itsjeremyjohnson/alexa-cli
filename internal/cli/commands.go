@@ -248,7 +248,7 @@ func (c command) argKind(i int) string {
 	switch name {
 	case "group":
 		return "group"
-	case "device", "member", "endpoint":
+	case "device", "member", "endpoint", "echo", "device|group", "echo|group":
 		return "device"
 	}
 	return ""
@@ -370,6 +370,82 @@ func init() {
 			Examples: []string{"alexa state", "alexa state --category TEMPERATURE_SENSOR -o json", `alexa state Kitchen "Floor Lamp"`},
 			Flags:    []flagSpec{flagCategory, flagRaw},
 			Needs:    alexa.NeedDevices | alexa.NeedGroups, ReadOnly: true, Run: runState},
+		{Path: []string{"on"}, Args: "<device|group>...", Min: 1, Max: -1,
+			Summary: "Turn smart-home devices or every device in a group on (experimental).",
+			Long: "Sends the setEndpointFeatures mutation from alexapy with power turnOn for each endpoint. An argument " +
+				"that is exactly a group's name or id means every member of the group. The command succeeds only when " +
+				"Amazon answers SUCCESS for every endpoint; otherwise it names each endpoint that failed and exits 1. " +
+				"--verify reads the state back after 2 seconds and exits 1 unless every endpoint reports ON. " +
+				"--dry-run prints the mutation variables. Experimental: the mutation is not documented by Amazon.",
+			Examples: []string{`alexa on "Floor Lamp"`, "alexa on Kitchen --verify", `alexa on lamp --dry-run`},
+			Flags:    []flagSpec{flagVerify},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Plan: planOn},
+		{Path: []string{"off"}, Args: "<device|group>...", Min: 1, Max: -1,
+			Summary:  "Turn smart-home devices or every device in a group off (experimental).",
+			Long:     "The same as alexa on, with power turnOff. --verify expects OFF.",
+			Examples: []string{`alexa off "Floor Lamp"`, "alexa off Kitchen --verify"},
+			Flags:    []flagSpec{flagVerify},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Plan: planOff},
+		{Path: []string{"light"}, Args: "<device|group>...", Min: 1, Max: -1,
+			Summary: "Set a light's brightness, color or color temperature (experimental).",
+			Long: "Sends setEndpointFeatures with power turnOn first and then each setting given, as alexapy does, so " +
+				"dimming a light that is off also turns it on. --color and --kelvin cannot be combined. Succeeds only " +
+				"when Amazon answers SUCCESS for every request. --verify checks power and brightness afterwards.",
+			Examples: []string{`alexa light "Floor Lamp" --brightness 40`, "alexa light Desk --color blue", "alexa light Desk --kelvin 2700 --dry-run"},
+			Flags:    []flagSpec{flagBrightness, flagColor, flagKelvin, flagVerify},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Plan: planLight},
+		{Path: []string{"do"}, Args: "<text>...", Min: 1, Max: -1,
+			Summary: "Send text to an Echo as if you had said it (experimental).",
+			Long: "Sends an Alexa.TextCommand sequence to /api/behaviors/preview. The words are joined and lowercased. " +
+				"Anything you can say to Alexa works, such as setting a reminder or a thermostat, adding to a list, or " +
+				"starting a routine or a skill (\"open <skill>\" or \"ask <skill> to ...\"); the Echo answers out loud. " +
+				"The Echo is --on, else \"echo\" in the config file. The output says accepted: Amazon's answer does not " +
+				"confirm that the Echo carried the command out. --dry-run prints the sequenceJson.",
+			Examples: []string{`alexa do "what time is it"`, `alexa do --on Kitchen "add milk to my shopping list"`, `alexa do "open jeopardy"`},
+			Flags:    []flagSpec{flagOn},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planDo},
+		{Path: []string{"speak"}, Args: "<echo> <text>...", Min: 2, Max: -1,
+			Summary: "Make an Echo say text, without a chime (experimental).",
+			Long: "Sends an Alexa.Speak sequence. The text is at most 250 characters. It does not work on a multi-room " +
+				"speaker group (family WHA); use alexa announce --to for those. --volume sets the volume first in the " +
+				"same sequence. The output says accepted, not done.",
+			Examples: []string{`alexa speak Office "the build finished"`, `alexa speak Office --volume 30 "dinner is ready"`},
+			Flags:    []flagSpec{flagVolume},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planSpeak},
+		{Path: []string{"announce"}, Args: "<text>...", Min: 1, Max: -1,
+			Summary: "Announce text with a chime on one or more Echos, or on all (experimental).",
+			Long: "Sends an AlexaAnnouncement sequence. --to takes an Echo, a multi-room speaker group (its member " +
+				"Echos) or a room (the Echos among its members), and repeats. --all announces on every device that " +
+				"takes announcements. Without either it uses \"echo\" from the config file. --ssml sends the text as " +
+				"SSML. --volume sets each target's volume first. The output says accepted, not done.",
+			Examples: []string{`alexa announce --to Kitchen --to Office "dinner is ready"`, `alexa announce --all "leaving in 5 minutes"`},
+			Flags:    []flagSpec{flagTo, flagAllAnnounce, flagSSML, flagVolume},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Plan: planAnnounce},
+		{Path: []string{"volume"}, Args: "<echo> <0-100>", Min: 2, Max: 2,
+			Summary:  "Set an Echo's speaker volume (experimental).",
+			Long:     "Sends an Alexa.DeviceControls.Volume sequence. alexa devices status shows the current volume.",
+			Examples: []string{"alexa volume Office 30"},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planVolume},
+		{Path: []string{"dnd", "status"}, Summary: "Show Do Not Disturb for each Echo.",
+			Long:     "Sends GET /api/dnd/device-status-list and shows the devices it lists by name. Needs no csrf cookie.",
+			Examples: []string{"alexa dnd status", "alexa dnd -o json"},
+			Needs:    alexa.NeedAlexaDevices, GETOnly: always, ReadOnly: true, Run: runDNDStatus},
+		{Path: []string{"dnd", "on"}, Args: "[<echo>...]", Min: 0, Max: -1,
+			Summary: "Turn Do Not Disturb on for Echos, or --all (experimental).",
+			Long: "Sends PUT /api/dnd/status for each device, as alexapy does, and succeeds only when Amazon echoes " +
+				"the request back. It stops at the first failure and names what was changed.",
+			Examples: []string{`alexa dnd on "Bedroom Echo"`, "alexa dnd on --all"},
+			Flags:    []flagSpec{flagAllEchos},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planDNDOn},
+		{Path: []string{"dnd", "off"}, Args: "[<echo>...]", Min: 0, Max: -1,
+			Summary:  "Turn Do Not Disturb off for Echos, or --all (experimental).",
+			Long:     "The same as alexa dnd on, with enabled false.",
+			Examples: []string{`alexa dnd off "Bedroom Echo"`, "alexa dnd off --all"},
+			Flags:    []flagSpec{flagAllEchos},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planDNDOff},
+		{Path: []string{"dnd"}, Summary: "Same as dnd status.", Long: "An alias of alexa dnd status.",
+			Examples: []string{"alexa dnd"},
+			Needs:    alexa.NeedAlexaDevices, GETOnly: always, ReadOnly: true, Run: runDNDStatus},
 		{Path: []string{"notifications", "list"}, Summary: "List alarms, reminders and timers on every Echo (experimental).",
 			Long: "Sends GET /api/notifications to the regional API host that alexa endpoints prints, as the Alexa app does, " +
 				"and shows each item's device by name. TIME is the next time an item goes off; alarms and reminders " +
@@ -388,7 +464,44 @@ func init() {
 				"the id on a terminal, and otherwise prints what it would do and exits 3.",
 			Examples: []string{"alexa routines delete amzn1.alexa.automation.example --dry-run"},
 			Writes:   true, Confirm: true, Flags: []flagSpec{flagRaw}, Run: runRoutinesDelete},
-		{Path: []string{"batch"}, Summary: "Run many renames and group changes from a file, planning every line before changing anything.",
+		{Path: []string{"routines", "run"}, Args: "<routine>", Min: 1, Max: 1,
+			Summary: "Run one of the account's Alexa routines (experimental).",
+			Long: "Fetches the routines, picks the one whose id, name or voice phrase matches exactly (any case), and " +
+				"posts its stored sequence to /api/behaviors/preview, as alexapy's run_routine does. A routine that acts " +
+				"on \"the Echo you spoke to\" runs on --on, else \"echo\" from the config file. A routine can do " +
+				"anything, so the command prints its actions and asks first; --yes skips the question. Not yet tried " +
+				"against a live routine. A voice routine also starts with alexa do \"<its phrase>\".",
+			Examples: []string{`alexa routines run "Good night" --dry-run`, `alexa routines run "Good night" --on Bedroom --yes`},
+			Flags:    []flagSpec{flagOn},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Confirm: true, Run: runRoutinesRun},
+		{Path: []string{"routines", "saved"}, Summary: "List the routines stored in the config file, which alexa run runs.",
+			Long:     "Reads the \"routines\" section of ~/.config/alexa-cli/config.json and makes no request. See alexa help saved.",
+			Examples: []string{"alexa routines saved", "alexa routines saved -o json"},
+			Local:    true, ReadOnly: true, Run: runRoutinesSaved},
+		{Path: []string{"run"}, Args: "<name>", Min: 1, Max: 1,
+			Summary: "Run a routine stored in the config file, step by step.",
+			Long: "Each step is a command alexa batch takes, with its own flags. Every step is resolved and printed " +
+				"before anything is sent; then the steps run in order and the first failure stops the routine. " +
+				"--dry-run prints the resolved steps and sends nothing. See alexa help saved.",
+			Examples: []string{"alexa run bedtime --dry-run", "alexa run bedtime"},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Run: runSaved},
+		{Path: []string{"skills", "list"}, Summary: "List the account's skills with their invocation phrases.",
+			Long: "Sends GET https://skills-store.<domain>/app/secure/your-skills-page?deviceType=app with the uitoolkit " +
+				"Accept header the Alexa app uses, and the same cookies. ENABLED is false for a skill that is listed " +
+				"but not enabled. The page carries a csrf token, which is redacted from every output, --raw included. " +
+				"Enabling and disabling skills is not supported: no cookie-based request for it is known. Needs no csrf cookie.",
+			Examples: []string{"alexa skills list", "alexa skills list -o json"},
+			Flags:    []flagSpec{flagRaw}, GETOnly: always, ReadOnly: true, Run: runSkillsList},
+		{Path: []string{"skills", "open"}, Args: "<skill>", Min: 1, Max: 1,
+			Summary: "Open an enabled skill on an Echo (experimental).",
+			Long: "<skill> is a skill id, or a name or invocation phrase from alexa skills list. Sends an " +
+				"Alexa.Operation.SkillConnections.Launch sequence, as alexapy's run_skill does. --voice instead sends " +
+				"\"open <invocation phrase>\" as a voice command. The Echo is --on, else \"echo\" from the config " +
+				"file. Not yet tried against a live account. To talk to a skill, use alexa do \"ask <skill> to ...\".",
+			Examples: []string{`alexa skills open jeopardy --on Kitchen --dry-run`, `alexa skills open jeopardy --voice`},
+			Flags:    []flagSpec{flagOn, flagVoice},
+			Needs:    alexa.NeedAlexaDevices, Writes: true, Plan: planSkillsOpen},
+		{Path: []string{"batch"}, Summary: "Run many changes from a file, planning every line before changing anything.",
 			Examples: []string{"alexa batch -f renames.txt --dry-run", "alexa batch -f renames.txt", "printf 'groups add Kitchen lamp\\n' | alexa batch"},
 			Flags:    []flagSpec{flagFile},
 			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Run: runBatch},
@@ -424,6 +537,11 @@ func init() {
 			i++
 		}
 		commands[i].Long = fmt.Sprintf(batchHelp, strings.Join(batchCommands(), ", "))
+	}
+	for i := range topics {
+		if topics[i].name == "saved" {
+			topics[i].text = wrap(fmt.Sprintf(savedHelp, strings.Join(batchCommands(), ", ")), helpWidth, 0) + "\n"
+		}
 	}
 	for _, f := range globalFlags {
 		flagsByName[f.Name] = f

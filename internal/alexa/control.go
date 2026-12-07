@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -165,4 +166,127 @@ func (c *Client) EndpointStates(ctx context.Context, ids []string) (States, erro
 		}
 	}
 	return done(nil)
+}
+
+// FeatureRequest is one operation of the setEndpointFeatures mutation.
+// Its JSON is the featureControlRequests element alexapy sends.
+type FeatureRequest struct {
+	EndpointID           string         `json:"endpointId"`
+	FeatureName          string         `json:"featureName"`
+	FeatureOperationName string         `json:"featureOperationName"`
+	Payload              map[string]any `json:"payload,omitempty"`
+}
+
+// PowerRequest turns an endpoint on or off.
+func PowerRequest(endpointID string, on bool) FeatureRequest {
+	op := "turnOff"
+	if on {
+		op = "turnOn"
+	}
+	return FeatureRequest{EndpointID: endpointID, FeatureName: "power", FeatureOperationName: op}
+}
+
+// BrightnessRequest sets brightness in percent.
+func BrightnessRequest(endpointID string, percent int) FeatureRequest {
+	return FeatureRequest{EndpointID: endpointID, FeatureName: "brightness", FeatureOperationName: "setBrightness",
+		Payload: map[string]any{"brightness": percent}}
+}
+
+// ColorRequest sets a color: hue in degrees, saturation and brightness
+// from 0 to 1.
+func ColorRequest(endpointID string, c Color) FeatureRequest {
+	return FeatureRequest{EndpointID: endpointID, FeatureName: "color", FeatureOperationName: "setColor",
+		Payload: map[string]any{"color": c}}
+}
+
+// KelvinRequest sets the color temperature.
+func KelvinRequest(endpointID string, kelvin int) FeatureRequest {
+	return FeatureRequest{EndpointID: endpointID, FeatureName: "colorTemperature", FeatureOperationName: "setColorTemperature",
+		Payload: map[string]any{"colorTemperatureInKelvin": kelvin}}
+}
+
+// FeatureFailure is one request Amazon did not acknowledge with SUCCESS.
+type FeatureFailure struct {
+	Request FeatureRequest
+	// Code is Amazon's code for the request, or "" when no response row
+	// matched it.
+	Code string
+}
+
+// FeatureError is a setEndpointFeatures call that did not succeed for
+// every request. Some requests may have been applied.
+type FeatureError struct {
+	Failed []FeatureFailure
+	// Errors are the mutation's own errors[] rows, as "code: message".
+	Errors []string
+}
+
+func (e *FeatureError) Error() string {
+	var parts []string
+	for _, f := range e.Failed {
+		code := f.Code
+		if code == "" {
+			code = "no response for it"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s: %s", f.Request.EndpointID, f.Request.FeatureName, f.Request.FeatureOperationName, code))
+	}
+	parts = append(parts, e.Errors...)
+	return "setEndpointFeatures did not succeed for every request (some may have been applied): " + strings.Join(parts, "; ")
+}
+
+// SetFeatures sends the setEndpointFeatures mutation from alexapy. It
+// succeeds only when the result has no errors and every request has exactly
+// one featureControlResponses row with the same endpointId, featureName
+// and featureOperationName and code SUCCESS, as alexapy's
+// mutation_acknowledged requires. Anything else is a *FeatureError naming
+// each request that failed. Experimental: the mutation comes from alexapy,
+// not from Amazon documentation.
+func (c *Client) SetFeatures(ctx context.Context, reqs []FeatureRequest) (json.RawMessage, error) {
+	vars := map[string]any{"setEndpointFeaturesInput": map[string]any{"featureControlRequests": reqs}}
+	data, err := c.GraphQL(ctx, "setEndpointFeatures", mutationSetEndpointFeatures, vars)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Result *struct {
+			Responses []struct {
+				EndpointID flexString `json:"endpointId"`
+				Feature    flexString `json:"featureName"`
+				Operation  flexString `json:"featureOperationName"`
+				Code       flexString `json:"code"`
+			} `json:"featureControlResponses"`
+			Errors []struct {
+				Code    flexString `json:"code"`
+				Message flexString `json:"message"`
+			} `json:"errors"`
+		} `json:"setEndpointFeatures"`
+	}
+	if err := decodeLenient(data, &resp); err != nil || resp.Result == nil {
+		return data, fmt.Errorf("graphql setEndpointFeatures: Amazon returned no result")
+	}
+	fe := &FeatureError{}
+	for _, e := range resp.Result.Errors {
+		fe.Errors = append(fe.Errors, strings.TrimPrefix(string(e.Code)+": "+string(e.Message), ": "))
+	}
+	for _, r := range reqs {
+		ok, code := 0, ""
+		for _, row := range resp.Result.Responses {
+			if string(row.EndpointID) != r.EndpointID || string(row.Feature) != r.FeatureName || string(row.Operation) != r.FeatureOperationName {
+				continue
+			}
+			if code = string(row.Code); code == "SUCCESS" {
+				ok++
+			}
+		}
+		if ok != 1 {
+			if ok > 1 {
+				code = "more than one SUCCESS row"
+			}
+			fe.Failed = append(fe.Failed, FeatureFailure{Request: r, Code: code})
+		}
+	}
+	if len(fe.Failed) > 0 || len(fe.Errors) > 0 {
+		return data, fe
+	}
+	return data, nil
 }

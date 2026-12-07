@@ -19,7 +19,7 @@ const cacheTTL = 10 * time.Minute
 
 // cacheVersion changes when the file layout changes; a file with another
 // version is ignored.
-const cacheVersion = 1
+const cacheVersion = 2
 
 // cacheFileData is the cache file. It holds only the parsed lists: names,
 // ids, serials and group members. No cookie and no raw response goes in.

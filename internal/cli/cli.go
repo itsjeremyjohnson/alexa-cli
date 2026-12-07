@@ -75,8 +75,18 @@ type options struct {
 	file      string  // batch -f
 	reason    *string // nil unless --reason was given
 	out       string  // cookies import: output file
-	help      bool
-	args      []string
+	// Wave 4 control and voice flags.
+	brightness *int     // light --brightness
+	color      string   // light --color
+	kelvin     *int     // light --kelvin
+	verify     bool     // on, off, light --verify
+	on         string   // do, routines run, skills open --on
+	to         []string // announce --to
+	ssml       bool     // announce --ssml
+	volume     *int     // speak, announce --volume
+	voice      bool     // skills open --voice
+	help       bool
+	args       []string
 	// seen lists the flags given, in order, for the per-command check.
 	seen []string
 }
@@ -360,11 +370,11 @@ func (a *app) finish(res *result, err error) int {
 func (a *app) report(err error) int {
 	var ie *alexa.InterruptedError
 	if errors.As(err, &ie) && ie.Write {
-		check := "alexa " + a.cmd.Path[0] + " list"
-		if a.cmd.Path[0] == "batch" {
-			check = "alexa devices list and alexa groups list"
+		check := ""
+		if c := checkCommand(a.cmd); c != "" {
+			check = "; run " + c + " to check"
 		}
-		fmt.Fprintf(a.stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run %s to check\n",
+		fmt.Fprintf(a.stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon%s\n",
 			ie.Method, ie.Path, check)
 		return exitInterrupted
 	}
@@ -375,6 +385,28 @@ func (a *app) report(err error) int {
 		return exitAuth
 	}
 	return report(a.stderr, err)
+}
+
+// checkCommand is the read command that shows whether an interrupted
+// write of cmd took effect, or "" when none does (a voice command).
+func checkCommand(cmd command) string {
+	switch cmd.Path[0] {
+	case "devices", "groups":
+		return "alexa " + cmd.Path[0] + " list"
+	case "routines":
+		if cmd.name() == "routines delete" {
+			return "alexa routines list"
+		}
+	case "batch", "run":
+		return "alexa devices list, alexa groups list, alexa state and alexa dnd status"
+	case "on", "off", "light":
+		return "alexa state"
+	case "dnd":
+		return "alexa dnd status"
+	case "volume":
+		return "alexa devices status"
+	}
+	return ""
 }
 
 // signInSteps are the exact steps to import a new session, without a

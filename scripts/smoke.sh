@@ -2,8 +2,8 @@
 # Read-only live smoke test against the account in your cookie file.
 #
 # It builds alexa and smokecheck to a temporary directory and runs auth
-# status, endpoints, devices list, devices list --alexa, groups list and
-# routines list with ALEXA_READ_ONLY=1, so no command can change the
+# status, endpoints, devices list, devices list --alexa, groups list,
+# routines list, dnd status and skills list with ALEXA_READ_ONLY=1, so no command can change the
 # account. It prints only counts and timings, and keeps the last run's
 # counts in ~/.cache/alexa-cli/smoke.json to catch a list that drops to 0.
 #

@@ -16,9 +16,10 @@ import (
 //	{
 //	  "default": "home",
 //	  "profiles": {
-//	    "home": {"domain": "amazon.com"},
+//	    "home": {"domain": "amazon.com", "echo": "Kitchen Echo"},
 //	    "uk":   {"domain": "amazon.co.uk", "cookies": "~/uk.cookies.txt"}
 //	  },
+//	  "echo": "Office Echo",
 //	  "routines": {"bedtime": [ ...steps... ]}
 //	}
 type config struct {
@@ -26,10 +27,13 @@ type config struct {
 	// ALEXA_PROFILE is set.
 	Default  string             `json:"default,omitempty"`
 	Profiles map[string]profile `json:"profiles,omitempty"`
+	// Echo is the default Echo for do, speak, announce, volume, routines
+	// run and skills open when no profile sets one.
+	Echo string `json:"echo,omitempty"`
 	// Routines holds routines the tool stores itself: each name maps to a
-	// list of steps. Nothing reads it yet; it is declared so the file has
-	// one place for them, and each step stays raw JSON until a command
-	// defines the step format.
+	// list of steps that alexa run carries out. A step stays raw JSON here
+	// and is parsed by parseSteps when the routine runs, so a bad step in
+	// one routine does not stop the file from loading.
 	Routines map[string][]json.RawMessage `json:"routines,omitempty"`
 }
 
@@ -40,6 +44,8 @@ type profile struct {
 	// relative path is relative to the config file's directory. Empty means
 	// ~/.config/alexa-cli/cookies-<profile name>.txt.
 	Cookies string `json:"cookies,omitempty"`
+	// Echo is this account's default Echo, a name or serial number.
+	Echo string `json:"echo,omitempty"`
 }
 
 // configDir is ~/.config/alexa-cli, or "" when HOME is unset.
@@ -85,6 +91,12 @@ type settings struct {
 	// built-in default rather than --cookies or ALEXA_COOKIES_FILE; a
 	// missing default file is not an error when --cookie gives cookies.
 	cookiesDefault bool
+	// echo is the default Echo: the profile's, else the config's.
+	echo string
+	// routines are the stored routines from the config file.
+	routines map[string][]json.RawMessage
+	// configPath is the config file, for messages.
+	configPath string
 }
 
 // resolveSettings picks the profile, domain and cookie file.
@@ -122,6 +134,8 @@ func resolveSettings(o *options, getenv func(string) string) (settings, error) {
 		s.profile = name
 	}
 
+	s.echo = firstNonEmpty(p.Echo, cfg.Echo)
+	s.routines, s.configPath = cfg.Routines, cfgPath
 	s.domain = firstNonEmpty(o.domain, getenv("ALEXA_DOMAIN"), p.Domain, "amazon.com")
 	s.domain = strings.TrimPrefix(s.domain, ".")
 

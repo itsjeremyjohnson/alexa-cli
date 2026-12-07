@@ -54,6 +54,8 @@ var checks = []check{
 	{name: "devices list --alexa", args: []string{"devices", "list", "--alexa", "--json"}, list: "devices"},
 	{name: "groups list", args: []string{"groups", "list", "--json"}, list: "groups"},
 	{name: "routines list", args: []string{"routines", "list", "--json"}, list: "routines"},
+	{name: "dnd status", args: []string{"dnd", "status", "--json"}, list: "dnd"},
+	{name: "skills list", args: []string{"skills", "list", "--json"}, list: "skills"},
 }
 
 func main() {

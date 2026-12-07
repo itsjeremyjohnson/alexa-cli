@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -127,4 +128,43 @@ func (l *Loader) Status(ctx context.Context) (StatusReport, error) {
 		rep.Devices = append(rep.Devices, s)
 	}
 	return rep, nil
+}
+
+// SetDND turns Do Not Disturb on or off for an Alexa device with PUT
+// /api/dnd/status, the call alexapy (set_dnd_state) and alexa-remote2
+// (setDoNotDisturb) make. As in alexapy, it succeeds only when Amazon
+// echoes the serial number, device type and state it was sent.
+func (c *Client) SetDND(ctx context.Context, d AlexaDevice, enabled bool) ([]byte, error) {
+	body := struct {
+		DeviceSerialNumber string `json:"deviceSerialNumber"`
+		DeviceType         string `json:"deviceType"`
+		Enabled            bool   `json:"enabled"`
+	}{d.SerialNumber, d.DeviceType, enabled}
+	resp, err := c.REST(ctx, http.MethodPut, "/dnd/status", body)
+	if err != nil {
+		return nil, err
+	}
+	var echo struct {
+		DeviceSerialNumber flexString `json:"deviceSerialNumber"`
+		DeviceType         flexString `json:"deviceType"`
+		Enabled            optBool    `json:"enabled"`
+	}
+	if decodeLenient(resp, &echo) != nil || string(echo.DeviceSerialNumber) != d.SerialNumber ||
+		string(echo.DeviceType) != d.DeviceType || !echo.Enabled.Set || echo.Enabled.Val != enabled {
+		return resp, fmt.Errorf("PUT /api/dnd/status for %s: Amazon did not echo the request (got %s), so the change is not confirmed",
+			d.SerialNumber, snippet(resp))
+	}
+	return resp, nil
+}
+
+// snippet is a response body shortened for an error message.
+func snippet(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "an empty body"
+	}
+	if len(s) > 200 {
+		s = s[:200] + "..."
+	}
+	return s
 }

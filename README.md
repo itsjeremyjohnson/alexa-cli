@@ -10,8 +10,13 @@ It is unofficial. Amazon does not document this API, so a change on their side c
 - Show each Echo's online state, volume, mute and Do Not Disturb in one table with `alexa devices status`.
 - Read the current power, brightness, color, temperature, contact and motion state of smart-home devices with `alexa state` (experimental).
 - List alarms, reminders and timers with `alexa notifications list` (experimental).
+- Turn smart-home devices or whole rooms on and off, and set a light's brightness, color or color temperature, with `alexa on`, `alexa off` and `alexa light` (experimental).
+- Send an Echo anything you could say to it with `alexa do`, make it speak with `alexa speak`, announce on one, several or all Echos with `alexa announce`, and set its volume with `alexa volume` (experimental).
+- Read and set Do Not Disturb with `alexa dnd` (setting it is experimental).
+- Run one of the account's Alexa routines with `alexa routines run` (experimental), or a routine stored in the config file with `alexa run`.
+- List the account's skills and their invocation phrases with `alexa skills list`, and open one on an Echo with `alexa skills open` (experimental).
 - Rename, forget or deregister devices, and start device discovery.
-- Run many renames and group changes from a file with `alexa batch`, which plans every line before it changes anything.
+- Run many changes from a file with `alexa batch`, which plans every line before it changes anything.
 - List, create, rename and delete groups (rooms), and add, remove or replace their members.
 - List routines with their status and trigger phrases, and delete a routine. One request returns at most 1,000 routines; the tool warns when it gets a full page.
 - Print a table, or a documented JSON schema, JSON lines, TSV or bare ids with `-o`. `--raw` prints Amazon's response unchanged.
@@ -78,9 +83,16 @@ alexa devices status
 alexa state --category TEMPERATURE_SENSOR
 alexa notifications list --type alarm
 alexa batch -f renames.txt --dry-run
+alexa off "Floor Lamp" --verify
+alexa light Desk --brightness 40
+alexa do --on Kitchen "what time is it"
+alexa announce --to Upstairs "dinner is ready"
+alexa dnd on "Bedroom Echo"
+alexa skills list
+alexa run bedtime --dry-run
 ```
 
-Run `alexa --help` for every command, `alexa <group> --help` such as `alexa groups --help` for one group, or `alexa <command> --help` such as `alexa devices forget --help` for one command's flags and examples. `alexa help <command>` works too. Three help topics hold the rules that apply everywhere: `alexa help names`, `alexa help auth` and `alexa help exit-codes`.
+Run `alexa --help` for every command, `alexa <group> --help` such as `alexa groups --help` for one group, or `alexa <command> --help` such as `alexa devices forget --help` for one command's flags and examples. `alexa help <command>` works too. Four help topics hold the rules that apply everywhere: `alexa help names`, `alexa help auth`, `alexa help exit-codes` and `alexa help saved` (stored routines).
 
 A mistyped command or flag prints one line with the closest match, such as `Did you mean "alexa devices list"?`, and exits 2.
 
@@ -132,11 +144,13 @@ A list prints `{"schema": 1, "<kind>": [...]}`. Fields that are not known are `n
 | `groups` | `{"id", "name", "members": [{"id", "name"}]}` |
 | `routines` | `{"id", "name", "status", "triggers"}` |
 | `statuses` | `{"id", "name", "family", "online", "volume", "muted", "dnd"}` from `devices status`. `id` is the serial number. |
+| `dnd` | `{"id", "name", "dnd"}` from `dnd status`, one per device Amazon reports. `id` is the serial number. |
+| `skills` | `{"id", "name", "stage", "types", "invocation", "enabled", "account_linked", "enabled_at"}` from `skills list`. `enabled` is false for a skill that is listed but not enabled. |
 | `states` | `{"id", "name", "power", "brightness", "color", "kelvin", "temperature", "detection", "range", "toggle", "sampled_at"}` from `state`. `color` is `{"hue", "saturation", "brightness"}`, `temperature` is `{"value", "scale"}`, and `detection`, `range` and `toggle` map an instance such as `motion` to its value. `sampled_at` is the newest sample time. |
 | `notifications` | `{"id", "type", "status", "time", "label", "device": {"id", "name"}, "recurrence"}`. `time` is RFC 3339 with a zone, or without one for an alarm or reminder Amazon gives in the device's local time. |
-| `results` | `{"line", "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`, one per line of `alexa batch`. |
+| `results` | `{"line", "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`, one per line of `alexa batch` or step of `alexa run`. |
 
-A write command prints `{"schema": 1, "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`. `target` is what the command resolved, so a script can check which id changed. `members` appears for group commands that take members, and `dry_run` only for a dry run, whose `ok` is false. `auth status` prints `{"schema": 1, "ok", "profile", "domain", "cookie_file", "cookie_count", "csrf", "imported_at", "earliest_expiry", "read", "write_auth"}`, and `endpoints` prints `{"schema": 1, "website_api_url"}`.
+A write command prints `{"schema": 1, "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`. `target` is what the command resolved, so a script can check which id changed. `members` appears for group commands that take members, and for a control or voice command with more than one target, whose `target` name is then a count such as `3 endpoints`. `dry_run` appears only for a dry run, whose `ok` is false. `auth status` prints `{"schema": 1, "ok", "profile", "domain", "cookie_file", "cookie_count", "csrf", "imported_at", "earliest_expiry", "read", "write_auth"}`, and `endpoints` prints `{"schema": 1, "website_api_url"}`.
 
 **`--json` changed meaning.** It used to print Amazon's response body. That is now `--raw`, which prints the body unchanged (with cookie values redacted) and does not combine with `-o` or `--fields`. On a 76-endpoint account `devices list --json` is about 18 KB, where Amazon's body is about 330 KB.
 
@@ -147,6 +161,8 @@ With any format other than `table` and `wide`, progress and target lines go to s
 Wherever a command takes `<device>`, `<member>` or `<group>`, you can pass an id, the short id from a table, an exact name in any case, or a part of a name that matches only one item.
 
 A device is a smart-home endpoint, an Alexa device (Echo, Fire TV), or both when the endpoint carries the Alexa device's serial number. It matches its endpoint id, appliance id or serial number, and its endpoint name or Alexa-device name. Every command uses the same rule: an exact id beats a short id, which beats an exact name, and an exact name anywhere beats a partial name anywhere. More than one match at that level is an error that lists the candidates. A name that matches nothing lists up to 3 close names. `devices rename` uses the Alexa app's REST call when the device has an Alexa-device half, and `SetEndpointFriendlyName` otherwise.
+
+An `<echo>` argument, and `--on` and `--to`, take an Alexa device by the same rule, matched against the Alexa device list only.
 
 An id-shaped argument (`amzn1.…` or a UUID) that no list shows is used as given. Except for `devices rename`, `--dry-run` and the destructive commands, which always check the lists, a command whose arguments are all id-shaped makes no list request first.
 
@@ -165,9 +181,9 @@ Group: "Kitchen" (amzn1.alexa.endpointGroup.…)
 
 `+` is added, `-` is removed and `=` is kept. These lines print before every real change too. `--dry-run` also runs under read-only mode, because it holds every write.
 
-`devices forget`, `devices deregister`, `groups replace`, `groups delete` and `routines delete` need confirmation. With `--yes` they go ahead. Without it, on a terminal, they ask: type the group or device name (the id for `routines delete`) for delete, replace and deregister, or answer `y` for forget. Off a terminal, or with machine-readable output, they print what they would do and exit 3.
+`devices forget`, `devices deregister`, `groups replace`, `groups delete`, `routines delete` and `routines run` need confirmation. With `--yes` they go ahead. Without it, on a terminal, they ask: type the group or device name (the id for `routines delete`) for delete, replace and deregister, or answer `y` for forget and `routines run`. Off a terminal, or with machine-readable output, they print what they would do and exit 3.
 
-`devices deregister` is hard to undo, and its request shape has not been tested against a live account. Commands marked experimental in `--help` (`routines delete`, and renaming a non-Echo endpoint) have the same caveat.
+`devices deregister` is hard to undo, and its request shape has not been tested against a live account. Commands marked experimental in `--help` (`routines delete`, renaming a non-Echo endpoint, and the control and voice commands) have the same caveat.
 
 ### Cache
 
@@ -212,12 +228,19 @@ These flags belong to one command. Passing one to another command is a usage err
 | --- | --- | --- |
 | `--alexa` | `devices list` | List Echo, Fire TV and other Alexa devices instead of smart-home endpoints. |
 | `--all`, `--category`, `--group`, `--name`, `--offline` | `devices list` | Filters; see [Tables and filters](#tables-and-filters). |
-| `--raw` | every command that contacts Amazon except `auth status` | Print Amazon's response body unchanged. |
+| `--raw` | the commands that show it in `--help` | Print Amazon's response body unchanged. |
 | `-f FILE`, `--file FILE` | `batch` | Read the commands from FILE; `-` or no `-f` reads standard input. |
 | `--allow-dms` | `devices forget` | Allow forgetting a DMS-backed device (Echo, Fire TV). |
 | `--reason TEXT` | `devices deregister` | Send a deregistration reason. |
 | `--dry-run` | every command that can change the account | Print what would change and exit 0 without changing anything. |
-| `--yes` | `devices forget`, `devices deregister`, `groups replace`, `groups delete`, `routines delete` | Confirm a destructive command. |
+| `--yes` | `devices forget`, `devices deregister`, `groups replace`, `groups delete`, `routines delete`, `routines run` | Confirm a destructive command. |
+| `--verify` | `on`, `off`, `light` | After the change, wait 2 seconds, read the state back and exit 1 unless power (and brightness) match. |
+| `--brightness 1-100`, `--color NAME\|H,S,B`, `--kelvin K` | `light` | What to set. Color names are red, orange, yellow, green, cyan, blue, purple, magenta, pink and white; `H,S,B` is hue 0 to 360 and saturation and brightness 0 to 1. `--color` and `--kelvin` cannot be combined. |
+| `--on ECHO` | `do`, `routines run`, `skills open` | The Echo to use; the default is `echo` in the config file. |
+| `--to ECHO\|GROUP`, `--all`, `--ssml` | `announce` | Where to announce (repeatable; an Echo, a multi-room speaker group or a room), every device, and SSML text. |
+| `--volume 0-100` | `speak`, `announce` | Set the volume first, in the same sequence. |
+| `--all` | `dnd on`, `dnd off` | Every device that reports Do Not Disturb. |
+| `--voice` | `skills open` | Send `open <invocation phrase>` as a voice command instead of launching the skill by id. |
 | `--out FILE` | `cookies import` | File to write. |
 
 `--base-url` must be an https URL on the Amazon domain, or a loopback address such as `http://127.0.0.1:8080` for a local test server or proxy. Any other host is refused, because the tool would send it your Amazon cookies.
@@ -226,7 +249,7 @@ A flag that takes a value never takes a following `--flag` as that value. `--rea
 
 ### Read-only mode
 
-`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `devices status`, `state`, `notifications list`, `groups list`, `routines list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
+`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `devices status`, `state`, `notifications list`, `dnd status`, `groups list`, `routines list`, `routines saved`, `skills list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
 
 ### Device status, state and notifications
 
@@ -238,9 +261,39 @@ These three commands only read. Amazon documents none of the endpoints they use,
 
 `alexa notifications list` (experimental) sends `GET /api/notifications` to the regional host that `alexa endpoints` prints, as the Alexa app does, and shows each item's Echo by name. It sends the cookies only to an https host under the Amazon domain. It cannot create or change alarms or reminders: Amazon's API for that needs an OAuth token that browser cookies do not provide. Checked live on 2026-12-07: HTTP 200 from the regional host.
 
+### Control and voice (experimental)
+
+Amazon documents none of these requests. They come from two maintained open-source clients, alexapy and alexa-remote2, and each command's `--help` says which call it sends. `--dry-run` prints the request body and sends nothing.
+
+`alexa on`, `alexa off` and `alexa light` send alexapy's `setEndpointFeatures` GraphQL mutation. An argument that is exactly a group's name or id means every member of the group. The command succeeds only when Amazon answers SUCCESS for every request; otherwise it names each endpoint that failed and exits 1. `light` always sends power turnOn first and then the brightness, color or color temperature, as alexapy does, so dimming a light that is off also turns it on. `--verify` reads the state back with the `state` query. Checked live on 2026-12-07 on one switch: `off --verify` and `on --verify` each took about 2.6 s with the 2-second wait, and `alexa state` agreed afterwards.
+
+`alexa do`, `alexa speak`, `alexa announce` and `alexa volume` build a sequence and post it to `/api/behaviors/preview`, the call the Alexa app's routine editor uses for a preview. `do` sends the text as if spoken (`Alexa.TextCommand`), so it reaches anything Alexa does by voice: reminders, timers, lists, thermostats, voice routines (`alexa do "<routine phrase>"`) and skills (`alexa do "open <skill>"` or `alexa do "ask <skill> to ..."`). `speak` uses `Alexa.Speak`, which takes at most 250 characters and does not work on a multi-room speaker group. `announce` uses `AlexaAnnouncement`, with a chime; `--to` takes an Echo, a speaker group (its member Echos) or a room (the Echos among its members), and `--all` announces on every device that takes announcements. The output says the sequence was accepted: Amazon's answer does not confirm that the Echo carried it out. The locale is the device's language, or the domain's default (`en-US` on amazon.com) when the device reports none, which every device did live. The default Echo is `echo` in the config file (see Profiles). These commands make the Echo talk, so the first live run of each waits for someone to listen; as of 2026-12-07 only their dry runs were checked live.
+
+`alexa dnd status` reads `GET /api/dnd/device-status-list`. `alexa dnd on|off <echo>...` or `--all` sends `PUT /api/dnd/status` per device, as alexapy does, and succeeds only when Amazon echoes the request back. Checked live on 2026-12-07: on, read back, off, read back, on one Echo.
+
+`alexa routines run <routine>` fetches the routines, picks the one whose id, name or voice phrase matches exactly, replaces the `ALEXA_CURRENT_*` placeholders with the chosen Echo, and posts the stored sequence as alexapy's `run_routine` does. It prints the routine's actions and asks before it runs (`--yes` skips the question). It has been tested only against a test server: the account it was built on has no routines.
+
+`alexa skills list` sends `GET https://skills-store.<domain>/app/secure/your-skills-page?deviceType=app` with the `application/vnd+amazon.uitoolkit+json;ns=1;fl=0` Accept header that alexapy and alexa-remote2 send; with a plain JSON Accept header the page answers HTTP 400. The page carries a csrf token, which is redacted from every output, `--raw` included. Checked live on 2026-12-07: 10 skills in about 2.1 s. `alexa skills open <skill>` launches an enabled skill with `Alexa.Operation.SkillConnections.Launch` (alexapy's `run_skill`), or with `--voice` sends `open <invocation phrase>`; its first live run waits for approval. Enabling and disabling skills is not supported: no cookie-based request for it is known, and Amazon's skill enablement API needs an OAuth token.
+
+### Stored routines
+
+The config file's `routines` section holds named step lists that `alexa run <name>` carries out. A step is a command line as you would type it after `alexa`, as a JSON string or an array of words, and may use that command's own flags:
+
+```json
+{
+  "echo": "Office Echo",
+  "routines": {
+    "bedtime": ["dnd on \"Bedroom Echo\"", "off \"Floor Lamp\" Kitchen", ["announce", "--to", "Upstairs", "Good night"]],
+    "focus": ["light Desk --brightness 80 --kelvin 4000", "dnd on --all"]
+  }
+}
+```
+
+A step can be any command `alexa batch` takes. Global flags and `--dry-run` are not allowed in a step. `alexa run` resolves every step before it sends anything and prints the plan, then runs the steps in order and stops at the first failure, naming the steps it applied. `alexa run bedtime --dry-run` prints the resolved steps, including each request body, and sends nothing. `alexa routines saved` lists the stored routines without a request.
+
 ### Batch
 
-`alexa batch -f FILE` reads one command per line, written as you would type it after `alexa`, with the same quoting. It takes `devices rename`, `groups create`, `groups rename`, `groups add` and `groups remove`. Blank lines and lines starting with `#` are skipped, and lines take no flags.
+`alexa batch -f FILE` reads one command per line, written as you would type it after `alexa`, with the same quoting. It takes `devices rename`, `groups create`, `groups rename`, `groups add`, `groups remove`, `on`, `off`, `light`, `do`, `speak`, `announce`, `volume`, `dnd on`, `dnd off` and `skills open`. Blank lines and lines starting with `#` are skipped, and lines take no flags.
 
 ```text
 # renames.txt
@@ -259,11 +312,11 @@ A command that needs several lists, such as `devices rename` or `groups add`, fe
 
 Read requests (GETs and GraphQL queries) are retried up to 3 times on HTTP 429, 502, 503 or 504, on a GraphQL "Too many requests" error, and when a connection fails or resets. The wait is random up to 0.3 s and then 1.2 s, or the server's `Retry-After` up to 10 s. Writes are never retried, and 3xx, 401 and 403 responses never are. Each attempt ends after `--timeout`; connecting and the TLS handshake time out after 10 s, and waiting for response headers after 20 s.
 
-Ctrl-C stops the command with exit code 130. If a write was in flight, the tool says the change may or may not have reached Amazon and names the list command to check.
+Ctrl-C stops the command with exit code 130. If a write was in flight, the tool says the change may or may not have reached Amazon and, when one exists, names the read command to check.
 
 ### csrf cookie
 
-Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `auth status`, `routines list`, `devices list --alexa`, `devices status` and `notifications list` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
+Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `auth status`, `routines list`, `devices list --alexa`, `devices status`, `dnd status`, `skills list` and `notifications list` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
 
 ### Session status
 
@@ -279,13 +332,13 @@ Every command that contacts Amazon prints one warning on stderr when an auth coo
 {
   "default": "home",
   "profiles": {
-    "home": {"domain": "amazon.com", "cookies": "~/.config/alexa-cli/cookies.txt"},
+    "home": {"domain": "amazon.com", "cookies": "~/.config/alexa-cli/cookies.txt", "echo": "Kitchen Echo"},
     "uk": {"domain": "amazon.co.uk"}
   }
 }
 ```
 
-`--profile NAME` or `ALEXA_PROFILE` picks a profile; otherwise `default` does. Each setting comes from the first of these that sets it: the flag (`--domain`, `--cookies`), the environment (`ALEXA_DOMAIN`, `ALEXA_COOKIES_FILE`), the profile, then the built-in default (`amazon.com`, `~/.config/alexa-cli/cookies.txt`). A profile without `cookies` uses `~/.config/alexa-cli/cookies-<name>.txt`; a relative path is relative to the config directory. `alexa cookies import --profile uk` writes that profile's file. Without a config file, everything works as before. A `routines` key is reserved for routines the tool will store itself.
+`--profile NAME` or `ALEXA_PROFILE` picks a profile; otherwise `default` does. Each setting comes from the first of these that sets it: the flag (`--domain`, `--cookies`), the environment (`ALEXA_DOMAIN`, `ALEXA_COOKIES_FILE`), the profile, then the built-in default (`amazon.com`, `~/.config/alexa-cli/cookies.txt`). A profile without `cookies` uses `~/.config/alexa-cli/cookies-<name>.txt`; a relative path is relative to the config directory. `alexa cookies import --profile uk` writes that profile's file. Without a config file, everything works as before. A profile, or the top level of the file, can set `echo`, the default Echo for `do`, `announce`, `routines run` and `skills open`; the profile's wins. The `routines` key holds stored routines (see [Stored routines](#stored-routines)).
 
 ### Shell completion
 
@@ -314,7 +367,7 @@ The scripts complete commands, flags, `-o` formats, profile names, and device an
 - It writes the cookie file to a temporary file and renames it into place, so an interrupted import leaves the old file whole.
 - It never follows redirects. Amazon answers an expired session with a redirect, and the tool reports that as an expired session.
 - It sends cookies only to the configured Amazon domain and drops expired ones.
-- It replaces every cookie value of 8 bytes or more with `[redacted]` in all output, including errors, `--verbose` logs and JSON. This matching is exact. A value that Amazon echoes back in another encoding, or a cookie shorter than 8 bytes, can still appear.
+- It replaces every cookie value of 8 bytes or more, and the csrf token on the skills page, with `[redacted]` in all output, including errors, `--verbose` logs and JSON. This matching is exact. A value that Amazon echoes back in another encoding, or a cookie shorter than 8 bytes, can still appear.
 
 ## Version
 
@@ -357,7 +410,7 @@ The last command checks that no name, id or serial from the dump survived. Delet
 scripts/smoke.sh
 ```
 
-It builds the tool to a temporary directory and runs `auth status`, `endpoints`, `devices list`, `devices list --alexa`, `groups list` and `routines list` against your account with `ALEXA_READ_ONLY=1`, so it cannot change anything. Each must exit 0 and print valid JSON with an id and a name on every record, and a list that had records last time must not come back empty. It prints only counts and timings, never a name or id, and keeps the counts in `~/.cache/alexa-cli/smoke.json`. A run takes about 2 to 3 seconds. Run it locally or from launchd; it never runs in CI, because it needs your cookies.
+It builds the tool to a temporary directory and runs `auth status`, `endpoints`, `devices list`, `devices list --alexa`, `groups list`, `routines list`, `dnd status` and `skills list` against your account with `ALEXA_READ_ONLY=1`, so it cannot change anything. Each must exit 0 and print valid JSON with an id and a name on every record, and a list that had records last time must not come back empty. It prints only counts and timings, never a name or id, and keeps the counts in `~/.cache/alexa-cli/smoke.json`. A run takes about 4 to 5 seconds, 2 of them for `skills list`. Run it locally or from launchd; it never runs in CI, because it needs your cookies.
 
 ```
 cmd/alexa/              entry point

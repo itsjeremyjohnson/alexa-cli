@@ -136,7 +136,8 @@ func TestBatchRefusesCommandsItDoesNotTake(t *testing.T) {
 	f, base := batchFake(t)
 	code, _, stderr := batchRun(t, base, "groups add living lamp\ngroups delete Kitchen\n")
 	want := "alexa: line 2: \"groups delete Kitchen\" is not a command a batch takes; it takes " +
-		"devices rename, groups create, groups rename, groups add, groups remove\n"
+		"devices rename, groups create, groups rename, groups add, groups remove, on, off, light, do, speak, announce, " +
+		"volume, dnd on, dnd off, skills open\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}

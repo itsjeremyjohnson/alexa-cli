@@ -32,12 +32,15 @@ func batchCommands() []string {
 	return names
 }
 
-// batchLine is one parsed line of a batch.
+// batchLine is one parsed line of a batch, or one step of a stored
+// routine.
 type batchLine struct {
-	n    int // line number in the input
+	n    int // line number in the input, or step number
 	text string
 	cmd  command
 	args []string
+	// opts are the step's own flags; nil means the batch's options.
+	opts *options
 }
 
 // splitWords splits a line as a POSIX shell would for plain words: blanks
@@ -162,6 +165,13 @@ func runBatch(a *app, _ []string) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return a.runLines(lines, "line")
+}
+
+// runLines plans every line, prints the plan, and then applies the lines
+// one at a time, stopping at the first failure. noun ("line" or "step")
+// names a line in messages.
+func (a *app) runLines(lines []batchLine, noun string) (*result, error) {
 	// Every list any line may need, fetched together once.
 	var need alexa.Need
 	for _, l := range lines {
@@ -172,9 +182,15 @@ func runBatch(a *app, _ []string) (*result, error) {
 	}
 	steps := make([]*step, len(lines))
 	for i, l := range lines {
-		s, err := l.cmd.Plan(a, l.args)
+		sub := a
+		if l.opts != nil {
+			c := *a
+			c.opts = l.opts
+			sub = &c
+		}
+		s, err := l.cmd.Plan(sub, l.args)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w; nothing was sent", l.n, err)
+			return nil, fmt.Errorf("%s %d: %w; nothing was sent", noun, l.n, err)
 		}
 		steps[i] = s
 	}
@@ -210,14 +226,14 @@ func runBatch(a *app, _ []string) (*result, error) {
 		if err != nil {
 			var notSent string
 			if i+1 < len(steps) {
-				notSent = fmt.Sprintf("; not sent: %s", lineList(lines[i+1:]))
+				notSent = fmt.Sprintf("; not sent: %s", lineList(lines[i+1:], noun))
 			}
 			applied := "none"
 			if i > 0 {
-				applied = lineList(lines[:i])
+				applied = lineList(lines[:i], noun)
 			}
 			res.Message = fmt.Sprintf("Applied %d of %d change(s).", i, len(steps))
-			return res, fmt.Errorf("line %d failed: %w; applied: %s%s", lines[i].n, err, applied, notSent)
+			return res, fmt.Errorf("%s %d failed: %w; applied: %s%s", noun, lines[i].n, err, applied, notSent)
 		}
 		fmt.Fprintf(out, "[%d] %s\n", lines[i].n, msg)
 		add(i, s, true)
@@ -238,13 +254,13 @@ type batchResult struct {
 }
 
 // lineList renders line numbers as "lines 1, 2, 3" or "line 4".
-func lineList(ls []batchLine) string {
+func lineList(ls []batchLine, noun string) string {
 	nums := make([]string, len(ls))
 	for i, l := range ls {
 		nums[i] = fmt.Sprint(l.n)
 	}
 	if len(ls) == 1 {
-		return "line " + nums[0]
+		return noun + " " + nums[0]
 	}
-	return "lines " + strings.Join(nums, ", ")
+	return noun + "s " + strings.Join(nums, ", ")
 }

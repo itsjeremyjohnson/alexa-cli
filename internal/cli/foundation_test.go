@@ -187,6 +187,7 @@ func TestFlagTheCommandDoesNotTakeIsAUsageError(t *testing.T) {
 // independently of the command table.
 var destructive = map[string]bool{
 	"devices forget": true, "devices deregister": true, "groups replace": true, "groups delete": true, "routines delete": true,
+	"routines run": true,
 }
 
 func TestCommandTableSafetyMetadata(t *testing.T) {
