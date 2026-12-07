@@ -1,0 +1,184 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1106",
+      "name": "Name 1105",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-1041",
+          "name": "Name 1042"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0840",
+          "name": "Name 841"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1108",
+      "name": "Name 1107",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0027",
+          "name": "Name 28"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0507",
+          "name": "Name 508"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0254",
+          "name": "Name 255"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0170",
+          "name": "Name 171"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1109",
+      "name": "Name 245",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0233",
+          "name": "Name 234"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1111",
+      "name": "Name 1110",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0037",
+          "name": "Name 38"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1113",
+      "name": "Name 1112",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0877",
+          "name": "Name 878"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1115",
+      "name": "Name 1114",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0986",
+          "name": "Name 987"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1117",
+      "name": "Name 1116",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0902",
+          "name": "Name 903"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0497",
+          "name": "Name 498"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1119",
+      "name": "Name 1118",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0932",
+          "name": "Name 933"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1121",
+      "name": "Name 1120",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0027",
+          "name": "Name 28"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0399",
+          "name": "Name 400"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0003",
+          "name": "Name 4"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0394",
+          "name": "Name 395"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1123",
+      "name": "Name 1122",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0990",
+          "name": "s0487"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0951",
+          "name": "Name 952"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1125",
+      "name": "Name 1124",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-1028",
+          "name": "Name 1029"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0263",
+          "name": "Name 264"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0856",
+          "name": "Name 857"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1127",
+      "name": "Name 1126",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0927",
+          "name": "Name 928"
+        },
+        {
+          "id": "amzn1.alexa.endpoint.anon-0815",
+          "name": "Name 816"
+        }
+      ]
+    },
+    {
+      "id": "amzn1.alexa.endpointGroup.anon-1129",
+      "name": "Name 1128",
+      "members": [
+        {
+          "id": "amzn1.alexa.endpoint.anon-0156",
+          "name": "Name 157"
+        }
+      ]
+    }
+  ]
+}
+--- stderr

@@ -29,7 +29,7 @@ const queryEndpointsSummary = `query CustomerSmartHome {
 }`
 
 // queryEndpointsFull is the document the web app sends. Its legacyAppliance
-// selection is most of the response; --json prints it.
+// selection is most of the response; --raw prints it.
 const queryEndpointsFull = `query CustomerSmartHome {
   endpoints(endpointsQueryParams: { paginationParams: { disablePagination: true } }) {
     items {
@@ -98,6 +98,14 @@ const queryListDeviceGroups = `query listDeviceGroups {
       }
       speakerConfiguration { selectedSpeakers { endpointId } }
     }
+  }
+}`
+
+// queryAuthProbe is the smallest listDeviceGroups query. auth status sends
+// it to check that a POST with the csrf header authenticates.
+const queryAuthProbe = `query listDeviceGroups {
+  listDeviceGroups(listDeviceGroupsInput: {}) {
+    deviceGroups { id }
   }
 }`
 

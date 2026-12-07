@@ -95,7 +95,7 @@ func (w *redactWriter) Flush() {
 	}
 }
 
-// Limits on --json re-encoding. A small response can nest deeply or hold
+// Limits on JSON re-encoding. A small response can nest deeply or hold
 // many leaves; these keep the output bounded and fail early.
 const (
 	maxJSONDepth       = 32        // deeper nesting is an error

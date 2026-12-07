@@ -1,0 +1,16 @@
+NAME       FAMILY  ONLINE  ID
+Name 1063  EERO    false   00001067
+Name 1069  EERO    false   00001071
+Name 1072  EERO    false   00001074
+Name 192   ECHO    true    00000193
+Name 1078  WHA     true    s1077
+Name 264   KNIGHT  true    00000265
+Name 1029  ECHO    false   00001030
+s0487      ECHO    true    00000991
+Name 157   ECHO    false   00000158
+Name 1051  ECHO    false   00001052
+Name 171   ECHO    false   00000172
+Name 38    ECHO    false   00000039
+Name 1020  VOX     true    s1101
+Name 1020  VOX     true    00001103
+--- stderr

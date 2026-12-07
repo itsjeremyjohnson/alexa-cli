@@ -70,6 +70,26 @@ func Resolve(kind, arg string, cands []Candidate, mode Mode) (int, error) {
 		return -1, resolveErr("id %q is shared by %d %ss; pass one of their own ids:\n%s",
 			arg, len(byID), kind, listCandidates(cands, byID))
 	}
+	// A short id, the last ShortIDLen or more characters of an id, is what
+	// the default tables show.
+	if mode == MatchSubstring && len(arg) >= ShortIDLen {
+		var bySuffix []int
+		for i, c := range cands {
+			for _, id := range c.IDs {
+				if len(id) > len(arg) && strings.HasSuffix(id, arg) {
+					bySuffix = append(bySuffix, i)
+					break
+				}
+			}
+		}
+		switch {
+		case len(bySuffix) == 1:
+			return bySuffix[0], nil
+		case len(bySuffix) > 1:
+			return -1, resolveErr("short id %q ends the ids of %d %ss; pass a full id:\n%s",
+				arg, len(bySuffix), kind, listCandidates(cands, bySuffix))
+		}
+	}
 	low := strings.ToLower(arg)
 	var exact, sub []int
 	for i, c := range cands {
@@ -104,7 +124,99 @@ func Resolve(kind, arg string, cands []Candidate, mode Mode) (int, error) {
 	case len(sub) > 1:
 		return -1, resolveErr("%q matches %d %ss; use an id or a longer name:\n%s", arg, len(sub), kind, listCandidates(cands, sub))
 	}
-	return -1, &ResolveError{Msg: fmt.Sprintf("no %s matches %q", kind, arg), NotFound: true}
+	msg := fmt.Sprintf("no %s matches %q", kind, arg)
+	if close := closeNames(arg, cands, 3); len(close) > 0 {
+		msg += ". Close names:\n  " + strings.Join(close, "\n  ")
+	}
+	return -1, &ResolveError{Msg: msg, NotFound: true}
+}
+
+// ShortIDLen is how many trailing characters of an id the default tables
+// show. Resolve accepts such a suffix as an id when it is unique.
+const ShortIDLen = 8
+
+// ShortID returns the last ShortIDLen characters of id.
+func ShortID(id string) string {
+	if len(id) <= ShortIDLen {
+		return id
+	}
+	return id[len(id)-ShortIDLen:]
+}
+
+// closeNames returns up to max candidate names near arg: first those within
+// a small edit distance, nearest first, then those sharing a word of three
+// or more letters with it.
+func closeNames(arg string, cands []Candidate, max int) []string {
+	low := strings.ToLower(arg)
+	limit := 2
+	if n := len([]rune(low)) / 4; n > limit {
+		limit = n
+	}
+	words := map[string]bool{}
+	for _, w := range strings.Fields(low) {
+		if len(w) >= 3 {
+			words[w] = true
+		}
+	}
+	type scored struct {
+		name  string
+		score int
+	}
+	var found []scored
+	seen := map[string]bool{}
+	for _, c := range cands {
+		for _, n := range c.Names {
+			ln := strings.ToLower(n)
+			if n == "" || seen[ln] {
+				continue
+			}
+			seen[ln] = true
+			if d := EditDistance(low, ln); d <= limit {
+				found = append(found, scored{n, d})
+				continue
+			}
+			for _, w := range strings.Fields(ln) {
+				if words[w] {
+					found = append(found, scored{n, 1000})
+					break
+				}
+			}
+		}
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		if found[i].score != found[j].score {
+			return found[i].score < found[j].score
+		}
+		return found[i].name < found[j].name
+	})
+	var out []string
+	for i := 0; i < len(found) && i < max; i++ {
+		out = append(out, found[i].name)
+	}
+	return out
+}
+
+// EditDistance is the Levenshtein distance between a and b, counted in
+// runes.
+func EditDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }
 
 func resolveErr(format string, a ...any) error { return &ResolveError{Msg: fmt.Sprintf(format, a...)} }

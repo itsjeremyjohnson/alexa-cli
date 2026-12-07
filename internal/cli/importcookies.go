@@ -37,18 +37,18 @@ type namedCookie struct{ name, value string }
 
 // runCookiesImport reads one "Copy as cURL (bash)" request from stdin and
 // writes its cookies as a Netscape cookies.txt. It makes no network request.
-func runCookiesImport(a *app, _ []string) error {
+func runCookiesImport(a *app, _ []string) (*result, error) {
 	if f, ok := a.stdin.(*os.File); ok {
 		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
-			return usagef("standard input is a terminal; pipe the copied request in, for example: pbpaste | alexa cookies import")
+			return nil, usagef("standard input is a terminal; pipe the copied request in, for example: pbpaste | alexa cookies import")
 		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(a.stdin, maxCurlBytes+1))
 	if err != nil {
-		return fmt.Errorf("reading standard input: %w", err)
+		return nil, fmt.Errorf("reading standard input: %w", err)
 	}
 	if len(raw) > maxCurlBytes {
-		return fmt.Errorf("input is larger than %d KiB; paste one request only", maxCurlBytes>>10)
+		return nil, fmt.Errorf("input is larger than %d KiB; paste one request only", maxCurlBytes>>10)
 	}
 	cookies, err := cookiesFromCurl(string(raw))
 	// Register values before anything, including an error, is printed.
@@ -58,30 +58,20 @@ func runCookiesImport(a *app, _ []string) error {
 	}
 	a.secrets.set(append(earlySecrets(a.opts, a.getenv), vals...))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(cookies) == 0 {
-		return errors.New("no cookies in the input")
+		return nil, errors.New("no cookies in the input")
 	}
 
-	path := a.opts.out
+	// --out, else the file the other commands would read: --cookies,
+	// ALEXA_COOKIES_FILE, the profile's file or the default.
+	path := firstNonEmpty(a.opts.out, a.settings.cookiesPath)
 	if path == "" {
-		path = a.getenv("ALEXA_COOKIES_FILE")
+		return nil, usagef("cannot find the home directory; pass --out FILE")
 	}
-	if path == "" {
-		if path = defaultCookiesPath(a.getenv); path == "" {
-			return usagef("cannot find the home directory; pass --out FILE")
-		}
-	}
-	domain := a.opts.domain
-	if domain == "" {
-		domain = a.getenv("ALEXA_DOMAIN")
-	}
-	if domain == "" {
-		domain = "amazon.com"
-	}
-	if err := writeCookieFile(path, strings.TrimPrefix(domain, "."), cookies); err != nil {
-		return err
+	if err := writeCookieFile(path, a.settings.domain, cookies); err != nil {
+		return nil, err
 	}
 
 	names := make([]string, len(cookies))
@@ -91,13 +81,16 @@ func runCookiesImport(a *app, _ []string) error {
 		has[c.name] = true
 	}
 	fmt.Fprintf(a.stdout, "Wrote %d cookies to %s\nNames: %s\n", len(cookies), path, strings.Join(names, ", "))
+	if a.settings.profile != "" {
+		fmt.Fprintf(a.stdout, "Profile: %s (%s)\n", a.settings.profile, a.settings.domain)
+	}
 	if !has["session-id"] {
 		fmt.Fprintln(a.stderr, "warning: no session-id cookie; Amazon will probably not accept this session")
 	}
 	if !has["csrf"] {
-		fmt.Fprintln(a.stderr, "warning: no csrf cookie; every command except endpoints, session check, routines list and devices list --alexa will refuse to run")
+		fmt.Fprintln(a.stderr, "warning: no csrf cookie; every command except endpoints, auth status, routines list and devices list --alexa will refuse to run")
 	}
-	return nil
+	return nil, nil
 }
 
 // cookiesFromCurl extracts cookies from -b/--cookie arguments and Cookie
@@ -274,15 +267,9 @@ func shellWords(s string) ([]string, error) {
 	return words, nil
 }
 
-// writeCookieFile writes cookies as a Netscape cookies.txt for .<domain>.
-// Missing parent directories are created with mode 0700. The file is written
-// to a 0600 temporary file in the same directory and renamed over path, so a
-// failed or interrupted write leaves any previous file whole.
+// writeCookieFile writes cookies as a Netscape cookies.txt for .<domain>,
+// with writePrivateFile.
 func writeCookieFile(path, domain string, cookies []namedCookie) error {
-	dir := filepath.Dir(path)
-	if err := mkdirPrivate(dir); err != nil {
-		return err
-	}
 	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
 		return fmt.Errorf("%s exists and is not a regular file; choose another --out", path)
 	}
@@ -292,9 +279,24 @@ func writeCookieFile(path, domain string, cookies []namedCookie) error {
 	for _, c := range cookies {
 		fmt.Fprintf(&b, ".%s\tTRUE\t/\tTRUE\t%d\t%s\t%s\n", domain, exp, c.name, c.value)
 	}
-	f, err := os.CreateTemp(dir, ".cookies-*.tmp")
-	if err != nil {
+	if err := writePrivateFile(path, []byte(b.String())); err != nil {
 		return fmt.Errorf("writing cookies file: %w", err)
+	}
+	return nil
+}
+
+// writePrivateFile writes data to path with mode 0600. Missing parent
+// directories are created with mode 0700. The data goes to a 0600 temporary
+// file in the same directory, which is renamed over path, so a failed or
+// interrupted write leaves any previous file whole.
+func writePrivateFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := mkdirPrivate(dir); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".alexa-*.tmp")
+	if err != nil {
+		return err
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp) // no-op after a successful rename
@@ -303,21 +305,18 @@ func writeCookieFile(path, domain string, cookies []namedCookie) error {
 		f.Close()
 		return fmt.Errorf("setting mode 0600 on %s: %w", path, err)
 	}
-	if _, err := io.WriteString(f, b.String()); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
-		return fmt.Errorf("writing cookies file: %w", err)
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
-		return fmt.Errorf("writing cookies file: %w", err)
+		return err
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("writing cookies file: %w", err)
+		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("writing cookies file: %w", err)
-	}
-	return nil
+	return os.Rename(tmp, path)
 }
 
 // mkdirPrivate creates dir and any missing parents with mode 0700. Existing

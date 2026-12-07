@@ -18,24 +18,35 @@ import (
 	"github.com/itsjeremyjohnson/alexa-cli/internal/alexa"
 )
 
-// Exit codes.
+// Exit codes. They follow gh's numbering where they overlap.
 const (
 	exitOK    = 0
 	exitFail  = 1
 	exitUsage = 2
+	// exitRefused: a destructive command without --yes, or a declined
+	// confirmation.
+	exitRefused = 3
+	// exitAuth: the session expired, or cookies or csrf are missing.
+	exitAuth = 4
 	// exitInterrupted follows the shell convention for SIGINT (128+2).
 	exitInterrupted = 130
 )
 
-// usageError marks a mistake in how the tool was called, including a missing
-// --yes. It exits 2.
+// usageError marks a mistake in how the tool was called. It exits 2.
 type usageError struct{ msg string }
 
 func (e *usageError) Error() string { return e.msg }
 
 func usagef(format string, a ...any) error { return &usageError{fmt.Sprintf(format, a...)} }
 
+// unknownFlagError is a flag no command declares. Run reports it with a
+// suggestion once the command is known.
+type unknownFlagError struct{ name string }
+
+func (e *unknownFlagError) Error() string { return "unknown flag --" + e.name }
+
 type options struct {
+	profile   string
 	domain    string
 	baseURL   string
 	cookies   string
@@ -43,12 +54,22 @@ type options struct {
 	userAgent string
 	timeout   time.Duration
 	json      bool
+	output    string // -o; "" means table unless --json
+	fields    []string
+	raw       bool
+	refresh   bool
 	verbose   bool
 	readOnly  bool
 	version   bool
 	yes       bool
+	dryRun    bool
 	alexa     bool
 	allowDMS  bool
+	all       bool
+	category  string
+	group     string
+	name      string
+	offline   bool
 	reason    *string // nil unless --reason was given
 	out       string  // cookies import: output file
 	help      bool
@@ -60,9 +81,13 @@ type options struct {
 // parseArgs accepts flags anywhere on the command line, so global flags can
 // come before or after the subcommand. "--" ends flag parsing. Any flag a
 // command declares is parsed here; whether the chosen command takes it is
-// checked once the command is known.
+// checked once the command is known. A one-letter alias such as -o takes
+// its value from the next argument or after "=". The first unknown flag is
+// returned as an *unknownFlagError after the rest is parsed, so the
+// command it was meant for is known.
 func parseArgs(argv []string) (*options, error) {
 	o := &options{}
+	var unknown error
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		if a == "--" {
@@ -73,14 +98,26 @@ func parseArgs(argv []string) (*options, error) {
 			o.help = true
 			continue
 		}
-		if !strings.HasPrefix(a, "--") || len(a) == 2 {
+		var name, val string
+		var hasVal bool
+		switch {
+		case strings.HasPrefix(a, "--") && len(a) > 2:
+			name, val, hasVal = strings.Cut(a[2:], "=")
+		case len(a) >= 2 && a[0] == '-' && shortFlags[a[1:2]] != "":
+			name = shortFlags[a[1:2]]
+			if rest := a[2:]; rest != "" {
+				val, hasVal = strings.TrimPrefix(rest, "="), true
+			}
+		default:
 			o.args = append(o.args, a)
 			continue
 		}
-		name, val, hasVal := strings.Cut(a[2:], "=")
 		f, ok := flagsByName[name]
 		if !ok {
-			return o, usagef("unknown flag --%s", name)
+			if unknown == nil {
+				unknown = &unknownFlagError{name}
+			}
+			continue
 		}
 		o.seen = append(o.seen, name)
 		if f.Value == "" {
@@ -105,7 +142,7 @@ func parseArgs(argv []string) (*options, error) {
 			return o, err
 		}
 	}
-	return o, nil
+	return o, unknown
 }
 
 // checkFlags refuses a flag the command does not take.
@@ -138,44 +175,57 @@ func readOnlyEnv(v string) bool {
 
 // app holds what a command needs while running.
 type app struct {
-	opts    *options
-	cmd     command
-	secrets *secrets
-	stdin   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
-	getenv  func(string) string
-	client  *alexa.Client // nil for local commands
-	loader  *alexa.Loader // nil for local commands
-	ctx     context.Context
+	opts     *options
+	cmd      command
+	settings settings
+	secrets  *secrets
+	stdin    io.Reader
+	stdout   io.Writer
+	stderr   io.Writer
+	getenv   func(string) string
+	// ttyIn, ttyOut and ttyErr report whether the original streams are
+	// terminals.
+	ttyIn, ttyOut, ttyErr bool
+	client                *alexa.Client // nil for local commands
+	loader                *alexa.Loader // nil for local commands
+	// cookieFile is the cookie file read, "" when none was; cookieMod is
+	// its modification time.
+	cookieFile string
+	cookieMod  time.Time
+	ctx        context.Context
 }
 
-// info is where progress and target lines go: stdout normally, stderr with
-// --json so stdout stays valid JSON.
-func (a *app) info() io.Writer {
-	if a.opts.json {
-		return a.stderr
-	}
-	return a.stdout
-}
-
-// load returns the inventories in need, fetched concurrently and at most
-// once per run. need must be within the command's declared Needs.
-func (a *app) load(need alexa.Need) (*alexa.Home, error) {
+func (a *app) checkNeed(need alexa.Need) {
 	if extra := need &^ a.cmd.Needs; extra != 0 {
 		panic(fmt.Sprintf("command %s loads inventory %b it does not declare", a.cmd.name(), extra))
 	}
+}
+
+// load returns the inventories in need, through the cache, fetched
+// concurrently and at most once per run. need must be within the
+// command's declared Needs.
+func (a *app) load(need alexa.Need) (*alexa.Home, error) {
+	a.checkNeed(need)
 	if need == 0 {
 		return &alexa.Home{}, nil
 	}
 	return a.loader.Load(a.ctx, need)
 }
 
+// refresh fetches the inventories in need from Amazon and updates the cache.
+func (a *app) refresh(need alexa.Need) (*alexa.Home, error) {
+	a.checkNeed(need)
+	if need == 0 {
+		return &alexa.Home{}, nil
+	}
+	return a.loader.Refresh(a.ctx, need)
+}
+
 // Run executes the command line argv and returns the process exit code.
-// getenv supplies ALEXA_DOMAIN, ALEXA_COOKIES_FILE, ALEXA_READ_ONLY and HOME
-// (for the default cookie file); stdin is read only by cookies import.
-// SIGINT and SIGTERM cancel the requests in flight; the exit code is then
-// 130.
+// getenv supplies ALEXA_PROFILE, ALEXA_DOMAIN, ALEXA_COOKIES_FILE,
+// ALEXA_READ_ONLY, ALEXA_CACHE, XDG_CACHE_HOME, COLUMNS, NO_COLOR and HOME;
+// stdin is read by cookies import and by confirmation prompts. SIGINT and
+// SIGTERM cancel the requests in flight; the exit code is then 130.
 //
 // Everything written to stdout and stderr passes through a redactor that
 // replaces the value of every cookie being sent (8 bytes or longer) with
@@ -183,6 +233,7 @@ func (a *app) load(need alexa.Need) (*alexa.Home, error) {
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ttyOut, ttyErr := isTerminal(stdout), isTerminal(stderr)
 	sec := &secrets{}
 	rout := &redactWriter{out: stdout, secrets: sec}
 	rerr := &redactWriter{out: stderr, secrets: sec}
@@ -190,17 +241,31 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	defer rout.Flush()
 	stdout, stderr = rout, rerr
 
+	// Completion words are not a command line: they hold partial flags.
+	if len(argv) > 0 && argv[0] == "__complete" {
+		a := &app{opts: &options{}, stdout: stdout, stderr: stderr, getenv: getenv, secrets: sec, ctx: ctx}
+		runComplete(a, argv[1:])
+		return exitOK
+	}
+
 	opts, err := parseArgs(argv)
 	if opts != nil {
 		sec.set(earlySecrets(opts, getenv))
+	}
+	var uf *unknownFlagError
+	if errors.As(err, &uf) {
+		unknownFlag(stderr, uf.name, opts.args)
+		return exitUsage
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "alexa: %v\n", err)
 		return exitUsage
 	}
+	a := &app{opts: opts, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv,
+		ttyIn: isTerminal(stdin), ttyOut: ttyOut, ttyErr: ttyErr, ctx: ctx}
 	if opts.version && !opts.help {
-		a := &app{opts: opts, secrets: sec, stdout: stdout, stderr: stderr, getenv: getenv, ctx: ctx}
-		return report(stderr, runVersion(a, nil))
+		a.cmd, _ = findCommand([]string{"version"})
+		return a.finish(runVersion(a, nil))
 	}
 	cmd, ok := findCommand(opts.args)
 	if opts.help || len(opts.args) == 0 || (opts.args[0] == "help") {
@@ -215,11 +280,15 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprint(w, helpText(path))
 		return code
 	}
-	if !ok {
-		fmt.Fprintf(stderr, "alexa: unknown command %q\n\n%s", strings.Join(opts.args, " "), helpText(opts.args[:1]))
+	if !ok || cmd.Hidden {
+		unknownCommand(stderr, opts.args)
 		return exitUsage
 	}
+	a.cmd = cmd
 	if err := checkFlags(opts, cmd); err != nil {
+		return report(stderr, err)
+	}
+	if err := checkOutputFlags(opts); err != nil {
 		return report(stderr, err)
 	}
 	args := opts.args[len(cmd.Path):]
@@ -228,44 +297,87 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return exitUsage
 	}
 	readOnly := opts.readOnly || readOnlyEnv(getenv("ALEXA_READ_ONLY"))
-	if readOnly && !cmd.ReadOnly {
+	// A dry run holds every write, so read-only mode allows it; the client
+	// refuses writes in read-only mode as well.
+	if readOnly && !cmd.ReadOnly && !opts.dryRun {
 		return report(stderr, usagef("read-only mode (--read-only or ALEXA_READ_ONLY): refusing %s, which can change the account", cmd.name()))
 	}
-
-	if cmd.Local {
-		a := &app{opts: opts, cmd: cmd, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, ctx: ctx}
-		return report(stderr, cmd.Run(a, args))
-	}
-	client, err := newClient(opts, readOnly, stderr, getenv)
-	if err != nil {
+	if a.settings, err = resolveSettings(opts, getenv); err != nil {
 		return report(stderr, err)
+	}
+	if cmd.Local {
+		return a.finish(cmd.Run(a, args))
+	}
+	client, err := a.newClient(readOnly)
+	if err != nil {
+		return a.report(err)
 	}
 	sec.set(append(earlySecrets(opts, getenv), client.SecretValues()...))
 	if !client.HasCookies() {
-		return report(stderr, usagef("no usable cookies: every cookie was expired or for a domain other than %s; sign in at https://alexa.%s in a browser and run alexa cookies import again",
-			client.Domain(), client.Domain()))
+		return a.report(&authError{fmt.Sprintf("no usable cookies: every cookie was expired or for a domain other than %s. Sign in again:\n%s",
+			client.Domain(), signInSteps(client.Domain(), a.settings))})
 	}
 	if cmd.needsCSRF(opts) && !client.HasCSRF() {
-		return report(stderr, usagef("this command sends a POST or PUT to Alexa and needs a csrf cookie; sign in at https://alexa.%s in a browser and run alexa cookies import again with a request copied from that site",
-			client.Domain()))
+		return a.report(&authError{fmt.Sprintf("this command sends a POST or PUT to Alexa and needs a csrf cookie. Sign in again, copying a request from the Alexa site:\n%s",
+			signInSteps(client.Domain(), a.settings))})
 	}
-	if cmd.Confirm {
+	if cmd.Confirm || opts.dryRun {
 		client.HoldWrites()
 	}
-	a := &app{opts: opts, cmd: cmd, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv,
-		client: client, loader: alexa.NewLoader(client), ctx: ctx}
+	a.client = client
+	cfg := alexa.LoaderConfig{TTL: cacheTTL, Now: now, ReadCache: !opts.refresh && !cmd.Confirm}
+	if path := cachePath(getenv, a.settings, opts.baseURL); path != "" && a.cookieFile != "" {
+		cfg.Cache = fileCache{path}
+	}
+	a.loader = alexa.NewLoader(client, cfg)
+	a.warnExpiry()
 	start := time.Now()
-	err = cmd.Run(a, args)
+	res, err := cmd.Run(a, args)
+	code := a.finish(res, err)
 	if opts.verbose {
 		fmt.Fprintf(stderr, "total wall=%dms requests=%d\n", time.Since(start).Milliseconds(), client.Requests())
 	}
+	return code
+}
+
+// finish renders a command's result, then reports its error. A result that
+// comes with an error, such as auth status reporting a failed check, is
+// printed first.
+func (a *app) finish(res *result, err error) int {
+	if res != nil {
+		if rerr := a.render(res); rerr != nil && err == nil {
+			err = rerr
+		}
+	}
+	return a.report(err)
+}
+
+// report prints err and returns its exit code. An interrupted write also
+// says the change may or may not have reached Amazon.
+func (a *app) report(err error) int {
 	var ie *alexa.InterruptedError
 	if errors.As(err, &ie) && ie.Write {
-		fmt.Fprintf(stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run alexa %s list to check\n",
-			ie.Method, ie.Path, cmd.Path[0])
+		fmt.Fprintf(a.stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run alexa %s list to check\n",
+			ie.Method, ie.Path, a.cmd.Path[0])
 		return exitInterrupted
 	}
-	return report(stderr, err)
+	var se *alexa.ErrSessionExpired
+	if errors.As(err, &se) {
+		fmt.Fprintf(a.stderr, "alexa: session expired or invalid (Amazon answered with a redirect or HTTP 401). To sign in again:\n%s\n",
+			signInSteps(se.Domain, a.settings))
+		return exitAuth
+	}
+	return report(a.stderr, err)
+}
+
+// signInSteps are the exact steps to import a new session, without a
+// final newline.
+func signInSteps(domain string, s settings) string {
+	return fmt.Sprintf(`  1. Sign in at https://alexa.%s in a browser.
+  2. Open DevTools, Network tab, and reload. Right-click a request to the
+     Alexa site and choose Copy as cURL (bash).
+  3. pbpaste | alexa cookies import%s   (Linux: xclip -selection clipboard -o | ...)
+  4. alexa auth status%s`, domain, s.profileFlag(), s.profileFlag())
 }
 
 // earlySecrets collects every cookie value known from the command line and
@@ -278,7 +390,8 @@ func earlySecrets(o *options, getenv func(string) string) []string {
 			vals = append(vals, v)
 		}
 	}
-	if path, _ := cookiesPath(o, getenv); path != "" {
+	st, _ := resolveSettings(o, getenv)
+	if path := st.cookiesPath; path != "" {
 		if f, err := os.Open(path); err == nil {
 			cs, _ := alexa.ParseCookieFile(f)
 			f.Close()
@@ -290,19 +403,6 @@ func earlySecrets(o *options, getenv func(string) string) []string {
 	return vals
 }
 
-func readCookieFile(path string) ([]alexa.Cookie, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, &wrappedUsage{usageError{fmt.Sprintf("cannot open cookies file: %v", err)}, err}
-	}
-	defer f.Close()
-	cs, err := alexa.ParseCookieFile(f)
-	if err != nil {
-		return nil, usagef("%v", err)
-	}
-	return cs, nil
-}
-
 // wrappedUsage is a usage error that keeps its cause for errors.Is.
 type wrappedUsage struct {
 	usageError
@@ -310,20 +410,6 @@ type wrappedUsage struct {
 }
 
 func (e *wrappedUsage) Unwrap() []error { return []error{&e.usageError, e.cause} }
-
-// cookiesPath picks the cookie file: --cookies, else ALEXA_COOKIES_FILE, else
-// the default ~/.config/alexa-cli/cookies.txt (isDefault true). It returns ""
-// when there is none, which only happens when HOME is unset.
-func cookiesPath(o *options, getenv func(string) string) (path string, isDefault bool) {
-	if o.cookies != "" {
-		return o.cookies, false
-	}
-	if p := getenv("ALEXA_COOKIES_FILE"); p != "" {
-		return p, false
-	}
-	p := defaultCookiesPath(getenv)
-	return p, p != ""
-}
 
 func report(stderr io.Writer, err error) int {
 	if err == nil {
@@ -338,43 +424,59 @@ func report(stderr io.Writer, err error) int {
 		ue *usageError
 		re *alexa.ResolveError
 		ro *alexa.ReadOnlyError
+		rf *refusedError
+		ae *authError
+		se *alexa.ErrSessionExpired
 	)
-	if errors.As(err, &ue) || errors.As(err, &re) || errors.As(err, &ro) {
+	switch {
+	case errors.As(err, &rf):
+		return exitRefused
+	case errors.As(err, &ae), errors.As(err, &se):
+		return exitAuth
+	case errors.As(err, &ue), errors.As(err, &re), errors.As(err, &ro):
 		return exitUsage
 	}
 	return exitFail
 }
 
-func newClient(o *options, readOnly bool, stderr io.Writer, getenv func(string) string) (*alexa.Client, error) {
-	cfg := alexa.Config{Domain: o.domain, BaseURL: o.baseURL, UserAgent: o.userAgent, Timeout: o.timeout, ReadOnly: readOnly}
-	if cfg.Domain == "" {
-		cfg.Domain = getenv("ALEXA_DOMAIN")
-	}
+// newClient builds the client from the settings, the cookie file and
+// --cookie values. It warns when the cookie file is readable by other
+// users.
+func (a *app) newClient(readOnly bool) (*alexa.Client, error) {
+	o := a.opts
+	cfg := alexa.Config{Domain: a.settings.domain, BaseURL: o.baseURL, UserAgent: o.userAgent, Timeout: o.timeout,
+		ReadOnly: readOnly, Now: now}
 	if cfg.BaseURL != "" {
-		domain := cfg.Domain
-		if domain == "" {
-			domain = "amazon.com"
-		}
-		if err := checkBaseURL(cfg.BaseURL, domain); err != nil {
+		if err := checkBaseURL(cfg.BaseURL, cfg.Domain); err != nil {
 			return nil, err
 		}
 	}
 	if o.verbose {
-		cfg.Verbose = stderr
+		cfg.Verbose = a.stderr
 	}
-	// A missing default file is not an error by itself: --cookie values may
-	// be enough. Any other problem with a chosen file is.
-	path, isDefault := cookiesPath(o, getenv)
+	// A missing default or profile file is not an error by itself: --cookie
+	// values may be enough. Any other problem with a chosen file is.
+	path := a.settings.cookiesPath
 	missingDefault := false
 	if path != "" {
-		cs, err := readCookieFile(path)
+		f, err := os.Open(path)
 		switch {
-		case isDefault && errors.Is(err, os.ErrNotExist):
+		case a.settings.cookiesDefault && errors.Is(err, os.ErrNotExist):
 			missingDefault = true
 		case err != nil:
-			return nil, err
+			return nil, &wrappedUsage{usageError{fmt.Sprintf("cannot open cookies file: %v", err)}, err}
 		default:
+			defer f.Close()
+			cs, err := alexa.ParseCookieFile(f)
+			if err != nil {
+				return nil, usagef("%v", err)
+			}
 			cfg.FileCookies = cs
+			a.cookieFile = path
+			if st, err := f.Stat(); err == nil {
+				a.cookieMod = st.ModTime()
+				cookieFileMode(path, st, func(msg string) { fmt.Fprintln(a.stderr, msg) })
+			}
 		}
 	}
 	for _, kv := range o.cookieKV {
@@ -386,9 +488,10 @@ func newClient(o *options, readOnly bool, stderr io.Writer, getenv func(string) 
 	}
 	if len(cfg.FileCookies) == 0 && len(cfg.ExtraCookies) == 0 {
 		if missingDefault {
-			return nil, usagef("no cookies: the default cookie file %s does not exist; create it with alexa cookies import, or pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value", path)
+			return nil, &authError{fmt.Sprintf("no cookies: the cookie file %s does not exist; create it with alexa cookies import%s, or pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value",
+				path, a.settings.profileFlag())}
 		}
-		return nil, usagef("no cookies: pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value")
+		return nil, &authError{"no cookies: pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value"}
 	}
 	return alexa.NewClient(cfg), nil
 }

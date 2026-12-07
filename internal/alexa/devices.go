@@ -133,7 +133,7 @@ func (c *Client) Endpoints(ctx context.Context) ([]Endpoint, error) {
 }
 
 // EndpointsFull lists smart-home endpoints with the full document the web
-// app sends and returns the raw "data" object too, for --json output.
+// app sends and returns the raw "data" object too, for --raw output.
 func (c *Client) EndpointsFull(ctx context.Context) ([]Endpoint, json.RawMessage, error) {
 	data, err := c.GraphQL(ctx, "CustomerSmartHome", queryEndpointsFull, nil)
 	if err != nil {
@@ -271,6 +271,13 @@ func (c *Client) Discover(ctx context.Context) error {
 // with a non-empty websiteApiUrl. (/api/ping is not served on alexa.<domain>.)
 func (c *Client) CheckSession(ctx context.Context) error {
 	_, _, err := c.WebsiteAPIURL(ctx)
+	return err
+}
+
+// CheckGraphQL sends the smallest listDeviceGroups query, a POST with the
+// csrf header, and reports whether it authenticated. It changes nothing.
+func (c *Client) CheckGraphQL(ctx context.Context) error {
+	_, err := c.GraphQL(ctx, "listDeviceGroups", queryAuthProbe, nil)
 	return err
 }
 

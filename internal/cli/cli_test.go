@@ -129,10 +129,10 @@ func TestGroupNotFoundIsUsageError(t *testing.T) {
 	}
 }
 
-func TestDeleteWithoutYesSendsNoMutationAndExits2(t *testing.T) {
+func TestDeleteWithoutYesSendsNoMutationAndExits3(t *testing.T) {
 	f, base := newFake(t)
 	code, stdout, _ := run(base, "groups", "delete", "amzn1.alexa.group.kitchen")
-	if code != 2 {
+	if code != 3 {
 		t.Fatalf("code = %d", code)
 	}
 	if want := "Target group: \"Kitchen\" (amzn1.alexa.group.kitchen)\nWould delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n"; stdout != want {
@@ -204,10 +204,10 @@ func TestDevicesListShowsEndpointTable(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, _ := run(base, "devices", "list")
 	want := "" +
-		"ENDPOINT ID                NAME          CATEGORIES       ENABLED  SERIAL\n" +
-		"amzn1.alexa.endpoint.lamp  Kitchen Lamp  LIGHT            true     -\n" +
-		"amzn1.alexa.endpoint.plug  Coffee Plug   SMARTPLUG,OTHER  false    -\n" +
-		"amzn1.alexa.endpoint.echo  Kitchen Echo  -                -        G090XX\n"
+		"NAME          ID        ENABLED  CATEGORIES\n" +
+		"Kitchen Lamp  int.lamp  true     LIGHT\n" +
+		"Coffee Plug   int.plug  false    SMARTPLUG,OTHER\n" +
+		"Kitchen Echo  int.echo  -        -\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
@@ -219,16 +219,16 @@ func TestRoutinesListShowsUtteranceTrigger(t *testing.T) {
 	 "triggers":[{"type":"CustomUtterance","payload":{"utterances":["good night","bedtime"]}}],"sequence":{}}]`
 	code, stdout, _ := run(base, "routines", "list")
 	want := "" +
-		"AUTOMATION ID               STATUS   NAME        TRIGGER\n" +
-		"amzn1.alexa.automation.abc  ENABLED  Good night  CustomUtterance \"good night\" / \"bedtime\"\n"
+		"NAME        STATUS   ID        TRIGGER\n" +
+		"Good night  ENABLED  tion.abc  CustomUtterance \"good night\" / \"bedtime\"\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
 }
 
-func TestGroupsListJSONPrintsRawData(t *testing.T) {
+func TestGroupsListRawPrintsAmazonData(t *testing.T) {
 	_, base := newFake(t)
-	code, stdout, _ := run(base, "groups", "list", "--json")
+	code, stdout, _ := run(base, "groups", "list", "--raw")
 	var got struct {
 		ListDeviceGroups struct {
 			DeviceGroups []struct{ ID string }
@@ -246,8 +246,8 @@ func TestGlobalFlagsAfterSubcommandWork(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
 	var out bytes.Buffer
-	code := Run([]string{"session", "check", "--cookie", "csrf=tok", "--base-url", base}, strings.NewReader(""), &out, io.Discard, func(string) string { return "" })
-	if code != 0 || out.String() != "session ok\n" {
+	code := Run([]string{"endpoints", "--cookie", "csrf=tok", "--base-url", base}, strings.NewReader(""), &out, io.Discard, func(string) string { return "" })
+	if code != 0 || out.String() != "https://na-api-alexa.amazon.com\n" {
 		t.Errorf("code=%d out=%q", code, out.String())
 	}
 }
@@ -327,9 +327,9 @@ func TestGroupsListShowsMemberNames(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, _ := run(base, "groups", "list")
 	want := "" +
-		"GROUP ID                   NAME         COUNT  MEMBERS          MEMBER IDS\n" +
-		"amzn1.alexa.group.kitchen  Kitchen      2      Kitchen Lamp, -  amzn1.alexa.endpoint.lamp,amzn1.alexa.endpoint.echo\n" +
-		"amzn1.alexa.group.living   Living Room  0      -                -\n"
+		"NAME         ID        COUNT  MEMBERS\n" +
+		"Kitchen      .kitchen  2      Kitchen Lamp, -\n" +
+		"Living Room  p.living  0      -\n"
 	if code != 0 || stdout != want {
 		t.Errorf("code=%d stdout=\n%s", code, stdout)
 	}
@@ -390,7 +390,7 @@ func TestGroupsDeleteAcceptsExactNameInAnyCase(t *testing.T) {
 func TestRefusalWithJSONKeepsStdoutEmpty(t *testing.T) {
 	_, base := newFake(t)
 	code, stdout, stderr := run(base, "groups", "delete", "amzn1.alexa.group.kitchen", "--json")
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "Would delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n") {
+	if code != 3 || stdout != "" || !strings.Contains(stderr, "Would delete group \"Kitchen\" (amzn1.alexa.group.kitchen).\n") {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

@@ -101,7 +101,8 @@ func TestTablesAndResolutionSendTheSummaryQueryAndJSONTheFull(t *testing.T) {
 	}{
 		{[]string{"devices", "list"}, false},
 		{[]string{"devices", "forget", "coffee plug"}, false},
-		{[]string{"devices", "list", "--json"}, true},
+		{[]string{"devices", "list", "--json"}, false},
+		{[]string{"devices", "list", "--raw"}, true},
 	} {
 		f, base := newFake(t)
 		run(base, tc.args...)
@@ -132,7 +133,7 @@ func fixtureFake(t *testing.T) (*fakeAlexa, string) {
 
 func TestDevicesListOnLiveShapedFixtureShowsEnabledOnEveryRow(t *testing.T) {
 	_, base := fixtureFake(t)
-	code, stdout, stderr := run(base, "devices", "list")
+	code, stdout, stderr := run(base, "devices", "list", "--all")
 	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
 	if code != 0 || len(lines) != 77 {
 		t.Fatalf("code=%d lines=%d stderr=%s", code, len(lines), stderr)
@@ -220,14 +221,25 @@ func TestCommandTableSafetyMetadata(t *testing.T) {
 
 func TestEveryDeclaredFlagAppearsInItsCommandHelp(t *testing.T) {
 	for _, c := range commands {
+		if c.Hidden {
+			continue
+		}
 		code, stdout, _ := runRaw(append(append([]string{}, c.Path...), "--help")...)
 		if code != 0 || !strings.HasPrefix(stdout, "Usage: alexa "+c.name()) {
 			t.Errorf("%s --help: code=%d\n%s", c.name(), code, stdout)
 			continue
 		}
+		for _, line := range strings.Split(stdout, "\n") {
+			if len([]rune(line)) > 80 {
+				t.Errorf("%s help line is over 80 columns: %q", c.name(), line)
+			}
+		}
+		// Help wraps at 80 columns; compare with whitespace collapsed.
+		flat := strings.Join(strings.Fields(stdout), " ")
 		for _, f := range append(c.flags(), globalFlags...) {
-			if !regexp.MustCompile(`(?m)^  --` + regexp.QuoteMeta(f.Name) + `\b.*` + regexp.QuoteMeta(f.Help) + `$`).MatchString(stdout) {
-				t.Errorf("%s help lacks --%s", c.name(), f.Name)
+			want := strings.Join(strings.Fields(flagHead(f)+" "+f.Help), " ")
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s help lacks %q", c.name(), want)
 			}
 		}
 	}
@@ -275,9 +287,9 @@ func TestInvalidTimeoutIsAUsageError(t *testing.T) {
 func TestVerbosePrintsATimingLinePerRequestAndATotal(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
-	code, stdout, stderr := run(base, "session", "check", "--verbose", "--cookie", "at-main="+sessionSecret)
+	code, stdout, stderr := run(base, "endpoints", "--verbose", "--cookie", "at-main="+sessionSecret)
 	re := regexp.MustCompile(`^GET /api/endpoints -> 200 http/1\.1 reused=false conn=\d+ms ttfb=\d+ms total=\d+ms body=51B attempt=1/3\ntotal wall=\d+ms requests=1\n$`)
-	if code != 0 || stdout != "session ok\n" || !re.MatchString(stderr) {
+	if code != 0 || stdout != "https://na-api-alexa.amazon.com\n" || !re.MatchString(stderr) {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -285,7 +297,7 @@ func TestVerbosePrintsATimingLinePerRequestAndATotal(t *testing.T) {
 func TestVerboseOffPrintsNothingExtra(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
-	if code, stdout, stderr := run(base, "session", "check"); code != 0 || stdout != "session ok\n" || stderr != "" {
+	if code, stdout, stderr := run(base, "endpoints"); code != 0 || stdout != "https://na-api-alexa.amazon.com\n" || stderr != "" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

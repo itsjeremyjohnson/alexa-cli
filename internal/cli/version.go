@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"runtime"
 	"runtime/debug"
@@ -73,16 +72,8 @@ func (v versionInfo) String() string {
 	return fmt.Sprintf("alexa %s (%s, %s, %s, %s)", v.Version, commit, date, v.Go, v.Platform)
 }
 
-func runVersion(a *app, _ []string) error {
+func runVersion(a *app, _ []string) (*result, error) {
 	bi, _ := debug.ReadBuildInfo()
 	v := buildVersionInfo(Version, bi)
-	if a.opts.json {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		return a.printJSON(b)
-	}
-	fmt.Fprintln(a.stdout, v)
-	return nil
+	return &result{Object: v, Message: v.String()}, nil
 }

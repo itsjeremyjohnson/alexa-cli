@@ -1,0 +1,54 @@
+name	id	kind	enabled	reachability	serial	groups	categories
+Name 4	amzn1.alexa.endpoint.anon-0003	endpoint	true	REACHABLE	-	Name 1120	LIGHT
+Name 28	amzn1.alexa.endpoint.anon-0027	endpoint	true	REACHABLE	-	Name 1107, Name 1120	LIGHT
+Name 33	amzn1.alexa.endpoint.anon-0032	endpoint	true	REACHABLE	-	-	LIGHT
+Name 38	amzn1.alexa.endpoint.anon-0037	endpoint	true	REACHABLE	SER00000039	Name 1110	ALEXA_VOICE_ENABLED
+Name 117	amzn1.alexa.endpoint.anon-0116	endpoint	true	REACHABLE	-	-	SWITCH
+Name 131	amzn1.alexa.endpoint.anon-0130	endpoint	true	REACHABLE	-	-	MOTION_SENSOR
+Name 139	amzn1.alexa.endpoint.anon-0138	endpoint	true	REACHABLE	-	-	TV
+Name 157	amzn1.alexa.endpoint.anon-0156	endpoint	true	REACHABLE	SER00000158	Name 1128	ALEXA_VOICE_ENABLED
+Name 171	amzn1.alexa.endpoint.anon-0170	endpoint	true	REACHABLE	SER00000172	Name 1107	ALEXA_VOICE_ENABLED
+Name 181	amzn1.alexa.endpoint.anon-0180	endpoint	true	REACHABLE	-	-	LIGHT
+Name 192	amzn1.alexa.endpoint.anon-0191	endpoint	true	REACHABLE	SER00000193	-	ALEXA_VOICE_ENABLED
+Name 234	amzn1.alexa.endpoint.anon-0233	endpoint	true	REACHABLE	-	Name 245	TV
+Name 248	amzn1.alexa.endpoint.anon-0247	endpoint	true	REACHABLE	-	-	TEMPERATURE_SENSOR
+Name 255	amzn1.alexa.endpoint.anon-0254	endpoint	true	REACHABLE	-	Name 1107	LIGHT
+Name 264	amzn1.alexa.endpoint.anon-0263	endpoint	true	REACHABLE	SER00000265	Name 1124	OTHER,ALEXA_VOICE_ENABLED
+Name 390	amzn1.alexa.endpoint.anon-0389	endpoint	true	REACHABLE	-	-	SWITCH
+Name 395	amzn1.alexa.endpoint.anon-0394	endpoint	true	REACHABLE	-	Name 1120	LIGHT
+Name 400	amzn1.alexa.endpoint.anon-0399	endpoint	true	REACHABLE	-	Name 1120	LIGHT
+Name 410	amzn1.alexa.endpoint.anon-0409	endpoint	true	REACHABLE	-	-	TEMPERATURE_SENSOR
+Name 416	amzn1.alexa.endpoint.anon-0415	endpoint	true	REACHABLE	-	-	SWITCH
+Name 431	amzn1.alexa.endpoint.anon-0430	endpoint	true	REACHABLE	-	-	TV
+Name 441	amzn1.alexa.endpoint.anon-0440	endpoint	true	REACHABLE	-	-	PRINTER
+Name 492	amzn1.alexa.endpoint.anon-0491	endpoint	true	REACHABLE	-	-	SPEAKER
+Name 498	amzn1.alexa.endpoint.anon-0497	endpoint	true	REACHABLE	-	Name 1116	LIGHT
+Name 508	amzn1.alexa.endpoint.anon-0507	endpoint	true	REACHABLE	-	Name 1107	LIGHT
+Name 513	amzn1.alexa.endpoint.anon-0512	endpoint	true	REACHABLE	-	-	SWITCH
+Name 518	amzn1.alexa.endpoint.anon-0517	endpoint	true	REACHABLE	-	-	WASHER
+Name 805	amzn1.alexa.endpoint.anon-0804	endpoint	true	REACHABLE	-	-	TV
+Name 810	amzn1.alexa.endpoint.anon-0809	endpoint	true	REACHABLE	-	-	TV
+Name 816	amzn1.alexa.endpoint.anon-0815	endpoint	true	REACHABLE	-	Name 1126	LIGHT
+Name 821	amzn1.alexa.endpoint.anon-0820	endpoint	true	REACHABLE	-	-	TEMPERATURE_SENSOR
+Name 841	amzn1.alexa.endpoint.anon-0840	endpoint	true	REACHABLE	-	Name 1105	FAN
+Name 857	amzn1.alexa.endpoint.anon-0856	endpoint	true	REACHABLE	-	Name 1124	TV
+Name 863	amzn1.alexa.endpoint.anon-0862	endpoint	true	REACHABLE	-	-	LIGHT
+Name 868	amzn1.alexa.endpoint.anon-0867	endpoint	true	REACHABLE	-	-	LIGHT
+Name 878	amzn1.alexa.endpoint.anon-0877	endpoint	true	REACHABLE	-	Name 1112	LIGHT
+Name 888	amzn1.alexa.endpoint.anon-0887	endpoint	true	REACHABLE	-	-	OVEN
+Name 903	amzn1.alexa.endpoint.anon-0902	endpoint	true	REACHABLE	-	Name 1116	LIGHT
+Name 923	amzn1.alexa.endpoint.anon-0922	endpoint	true	REACHABLE	-	-	MOTION_SENSOR
+Name 928	amzn1.alexa.endpoint.anon-0927	endpoint	true	REACHABLE	-	Name 1126	LIGHT
+Name 933	amzn1.alexa.endpoint.anon-0932	endpoint	true	REACHABLE	-	Name 1118	LIGHT
+Name 952	amzn1.alexa.endpoint.anon-0951	endpoint	true	REACHABLE	-	Name 1122	DRYER
+Name 987	amzn1.alexa.endpoint.anon-0986	endpoint	true	REACHABLE	-	Name 1114	LIGHT
+s0487	amzn1.alexa.endpoint.anon-0990	endpoint	true	REACHABLE	SER00000991	Name 1122	ALEXA_VOICE_ENABLED
+SER00001002	amzn1.alexa.endpoint.anon-1001	endpoint	true	REACHABLE	-	-	TV
+Name 1007	amzn1.alexa.endpoint.anon-1006	endpoint	true	REACHABLE	-	-	CAMERA
+Name 1020	amzn1.alexa.endpoint.anon-1019	endpoint	true	REACHABLE	-	-	TV
+Name 1029	amzn1.alexa.endpoint.anon-1028	endpoint	true	REACHABLE	SER00001030	Name 1124	ALEXA_VOICE_ENABLED
+Name 1042	amzn1.alexa.endpoint.anon-1041	endpoint	true	REACHABLE	-	Name 1105	SWITCH
+Name 1047	amzn1.alexa.endpoint.anon-1046	endpoint	true	REACHABLE	-	-	LIGHT
+Name 1051	amzn1.alexa.endpoint.anon-1050	endpoint	true	REACHABLE	SER00001052	-	ALEXA_VOICE_ENABLED
+--- stderr
+25 scene/activity triggers hidden; use --all

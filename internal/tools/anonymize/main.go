@@ -1,4 +1,4 @@
-// Command anonymize turns alexa --json dumps into test fixtures. It keeps
+// Command anonymize turns alexa --raw dumps into test fixtures. It keeps
 // every key and the JSON type of every value, and replaces names, ids,
 // serial numbers and other free text with stable pseudonyms, so the same
 // source string gets the same pseudonym in every file of one run. That keeps

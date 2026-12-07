@@ -1,0 +1,54 @@
+NAME         ID        ENABLED  CATEGORIES
+Name 4       non-0003  true     LIGHT
+Name 28      non-0027  true     LIGHT
+Name 33      non-0032  true     LIGHT
+Name 38      non-0037  true     ALEXA_VOICE_ENABLED
+Name 117     non-0116  true     SWITCH
+Name 131     non-0130  true     MOTION_SENSOR
+Name 139     non-0138  true     TV
+Name 157     non-0156  true     ALEXA_VOICE_ENABLED
+Name 171     non-0170  true     ALEXA_VOICE_ENABLED
+Name 181     non-0180  true     LIGHT
+Name 192     non-0191  true     ALEXA_VOICE_ENABLED
+Name 234     non-0233  true     TV
+Name 248     non-0247  true     TEMPERATURE_SENSOR
+Name 255     non-0254  true     LIGHT
+Name 264     non-0263  true     OTHER,ALEXA_VOICE_ENABLED
+Name 390     non-0389  true     SWITCH
+Name 395     non-0394  true     LIGHT
+Name 400     non-0399  true     LIGHT
+Name 410     non-0409  true     TEMPERATURE_SENSOR
+Name 416     non-0415  true     SWITCH
+Name 431     non-0430  true     TV
+Name 441     non-0440  true     PRINTER
+Name 492     non-0491  true     SPEAKER
+Name 498     non-0497  true     LIGHT
+Name 508     non-0507  true     LIGHT
+Name 513     non-0512  true     SWITCH
+Name 518     non-0517  true     WASHER
+Name 805     non-0804  true     TV
+Name 810     non-0809  true     TV
+Name 816     non-0815  true     LIGHT
+Name 821     non-0820  true     TEMPERATURE_SENSOR
+Name 841     non-0840  true     FAN
+Name 857     non-0856  true     TV
+Name 863     non-0862  true     LIGHT
+Name 868     non-0867  true     LIGHT
+Name 878     non-0877  true     LIGHT
+Name 888     non-0887  true     OVEN
+Name 903     non-0902  true     LIGHT
+Name 923     non-0922  true     MOTION_SENSOR
+Name 928     non-0927  true     LIGHT
+Name 933     non-0932  true     LIGHT
+Name 952     non-0951  true     DRYER
+Name 987     non-0986  true     LIGHT
+s0487        non-0990  true     ALEXA_VOICE_ENABLED
+SER00001002  non-1001  true     TV
+Name 1007    non-1006  true     CAMERA
+Name 1020    non-1019  true     TV
+Name 1029    non-1028  true     ALEXA_VOICE_ENABLED
+Name 1042    non-1041  true     SWITCH
+Name 1047    non-1046  true     LIGHT
+Name 1051    non-1050  true     ALEXA_VOICE_ENABLED
+--- stderr
+25 scene/activity triggers hidden; use --all

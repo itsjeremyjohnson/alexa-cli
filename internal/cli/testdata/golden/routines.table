@@ -1,0 +1,4 @@
+NAME        STATUS    ID        TRIGGER
+Good night  ENABLED   00000001  CustomUtterance "good night" / "bedtime"
+Sunrise     DISABLED  00000002  Schedule
+--- stderr

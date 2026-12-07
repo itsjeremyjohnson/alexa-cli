@@ -6,11 +6,16 @@ It is unofficial. Amazon does not document this API, so a change on their side c
 
 ## What it does
 
-- List smart-home endpoints, or Echo and Fire TV devices with `--alexa`.
+- List smart-home endpoints, or Echo and Fire TV devices with `--alexa`, filtered by category, group, name or online state.
 - Rename, forget or deregister devices, and start device discovery.
 - List, create, rename and delete groups (rooms), and add, remove or replace their members.
 - List routines with their status and trigger phrases, and delete a routine. One request returns at most 1,000 routines; the tool warns when it gets a full page.
-- Print JSON with `--json` for scripting. The output is always valid JSON.
+- Print a table, or a documented JSON schema, JSON lines, TSV or bare ids with `-o`. `--raw` prints Amazon's response unchanged.
+- Show what a change would do with `--dry-run`, including the member diff for group changes.
+- Cache the device and group lists for 10 minutes, so a command that takes a name usually sends only its change.
+- Report the session's health with `alexa auth status`, and warn a week before the session cookies expire.
+- Switch between accounts with profiles in `~/.config/alexa-cli/config.json`.
+- Complete commands, flags, and device and group names in bash, zsh and fish.
 - Run in read-only mode with `--read-only` or `ALEXA_READ_ONLY=1`, which refuses every command that can change the account.
 - Print its version, commit and build date with `alexa version`.
 
@@ -46,10 +51,10 @@ The tool has no login of its own. It reuses a browser session.
 4. Check that the session works:
 
    ```sh
-   alexa session check
+   alexa auth status
    ```
 
-`cookies import` makes no network request. It writes `~/.config/alexa-cli/cookies.txt` with mode 0600, in a directory created with mode 0700. It prints the cookie names it saved, never their values. Use `--out FILE` or `ALEXA_COOKIES_FILE` to write somewhere else.
+`cookies import` makes no network request. It writes `~/.config/alexa-cli/cookies.txt` with mode 0600, in a directory created with mode 0700. It prints the cookie names it saved, never their values. Use `--out FILE`, `ALEXA_COOKIES_FILE` or `--profile NAME` to write somewhere else.
 
 That file holds your whole Amazon session. Anyone who reads it can act as you on Amazon until the session ends. Keep it out of Git, backups you share, and screenshots. When a command reports that the session expired, sign in again and repeat the import.
 
@@ -57,31 +62,107 @@ That file holds your whole Amazon session. Anyone who reads it can act as you on
 
 ```sh
 alexa devices list
-alexa devices list --alexa
+alexa devices list --category LIGHT
+alexa devices list --alexa --offline
 alexa groups list
 alexa groups create "Living Room" lamp "tv"
-alexa groups add "Living Room" "Floor Lamp"
+alexa groups add "Living Room" "Floor Lamp" --dry-run
 alexa devices rename "Kitchen Echo" "Kitchen"
 alexa routines list --json
+alexa devices list --group Kitchen -o ids
 ```
 
-Run `alexa --help` for every command, `alexa help <group>` such as `alexa help groups` for one group, or `alexa help <command>` such as `alexa help devices forget` for one command's flags and examples. `alexa <command> --help` works too.
+Run `alexa --help` for every command, `alexa <group> --help` such as `alexa groups --help` for one group, or `alexa <command> --help` such as `alexa devices forget --help` for one command's flags and examples. `alexa help <command>` works too. Three help topics hold the rules that apply everywhere: `alexa help names`, `alexa help auth` and `alexa help exit-codes`.
+
+A mistyped command or flag prints one line with the closest match, such as `Did you mean "alexa devices list"?`, and exits 2.
+
+### Tables and filters
+
+Tables put NAME first and show the last 8 characters of each id. Any command that takes a name also accepts that short id, except the destructive commands. `-o wide` shows the full ids and more columns: KIND, REACHABILITY, SERIAL and GROUPS for endpoints, and MEMBER IDS for groups.
+
+`devices list` hides the scene and activity trigger endpoints that Alexa creates for routines and scenes, and says how many it hid on stderr, such as `25 scene/activity triggers hidden; use --all`. `--all` or `--category` shows them.
+
+| Flag | Command | Meaning |
+| --- | --- | --- |
+| `--category NAME` | `devices list` | Only endpoints with this display category, such as `LIGHT`, in any case. |
+| `--group GROUP` | `devices list` | Only endpoints in this group. |
+| `--name TEXT` | `devices list` | Only devices whose name contains TEXT, in any case. |
+| `--offline` | `devices list --alexa` | Only Alexa devices that are offline. |
+| `--all` | `devices list` | Include scene and activity trigger endpoints. |
+
+`devices list --alexa` shows NAME, FAMILY, ONLINE and the short serial.
+
+On a terminal, the last column is cut with `…` to fit `$COLUMNS` (100 when unset), and true, false, ENABLED and DISABLED cells are green or red. Set `NO_COLOR` to turn the colors off. Piped output is never cut or colored.
+
+### Output formats and the JSON schema
+
+`-o FORMAT` picks the output:
+
+| Format | Output |
+| --- | --- |
+| `table` | The default table. |
+| `wide` | The table with every column and full ids. |
+| `json` | The documented schema below, indented. `--json` is the same as `-o json`. |
+| `jsonl` | One record per line, without the envelope. |
+| `tsv` | A header of field names, then one tab-separated line per record, with every column. |
+| `ids` | One full id per line, for `xargs`. |
+
+`--fields name,id,online` picks the columns for `table`, `wide` and `tsv`, and the keys for `json` and `jsonl`. Each command's field names are the keys below, plus `count` and `member_ids` for groups.
+
+A list prints `{"schema": 1, "<kind>": [...]}`. Fields that are not known are `null`, never left out. The schema number changes only when a field changes meaning or goes away.
+
+| Kind | Record |
+| --- | --- |
+| `devices` | `{"id", "name", "kind", "categories", "enabled", "online", "reachability", "serial", "family", "groups"}`. `kind` is `endpoint` for `devices list` and `alexa` for `devices list --alexa`. Endpoints have no `online` or `family`; Alexa devices have no `categories`, `enabled`, `reachability` or `groups`. |
+| `groups` | `{"id", "name", "members": [{"id", "name"}]}` |
+| `routines` | `{"id", "name", "status", "triggers"}` |
+
+A write command prints `{"schema": 1, "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`. `target` is what the command resolved, so a script can check which id changed. `members` appears for group commands that take members, and `dry_run` only for a dry run, whose `ok` is false. `auth status` prints `{"schema": 1, "ok", "profile", "domain", "cookie_file", "cookie_count", "csrf", "imported_at", "earliest_expiry", "read", "write_auth"}`, and `endpoints` prints `{"schema": 1, "website_api_url"}`.
+
+**`--json` changed meaning.** It used to print Amazon's response body. That is now `--raw`, which prints the body unchanged (with cookie values redacted) and does not combine with `-o` or `--fields`. On a 76-endpoint account `devices list --json` is about 18 KB, where Amazon's body is about 330 KB.
+
+With any format other than `table` and `wide`, progress and target lines go to stderr, so stdout holds only the data.
 
 ### Naming devices and groups
 
-Wherever a command takes `<device>`, `<member>` or `<group>`, you can pass an id, an exact name in any case, or a part of a name that matches only one item.
+Wherever a command takes `<device>`, `<member>` or `<group>`, you can pass an id, the short id from a table, an exact name in any case, or a part of a name that matches only one item.
 
-A device is a smart-home endpoint, an Alexa device (Echo, Fire TV), or both when the endpoint carries the Alexa device's serial number. It matches its endpoint id, appliance id or serial number, and its endpoint name or Alexa-device name. Every command uses the same rule: an exact id beats an exact name, and an exact name anywhere beats a partial name anywhere. More than one match at that level is an error that lists the candidates. `devices rename` uses the Alexa app's REST call when the device has an Alexa-device half, and `SetEndpointFriendlyName` otherwise.
+A device is a smart-home endpoint, an Alexa device (Echo, Fire TV), or both when the endpoint carries the Alexa device's serial number. It matches its endpoint id, appliance id or serial number, and its endpoint name or Alexa-device name. Every command uses the same rule: an exact id beats a short id, which beats an exact name, and an exact name anywhere beats a partial name anywhere. More than one match at that level is an error that lists the candidates. A name that matches nothing lists up to 3 close names. `devices rename` uses the Alexa app's REST call when the device has an Alexa-device half, and `SetEndpointFriendlyName` otherwise.
 
-An id-shaped argument (`amzn1.…` or a UUID) that no list shows is used as given. Except for `devices rename` and the destructive commands, which always check the lists, a command whose arguments are all id-shaped makes no list request first.
+An id-shaped argument (`amzn1.…` or a UUID) that no list shows is used as given. Except for `devices rename`, `--dry-run` and the destructive commands, which always check the lists, a command whose arguments are all id-shaped makes no list request first.
 
 The destructive commands (`devices forget`, `devices deregister`, `groups replace` and `groups delete`) accept only an exact id or exact name for their target. `groups replace` applies the same rule to its members, because one wrong member removes every other device from the group. When you pass part of a name, these commands list the names that contain it and stop.
 
-### Destructive commands need `--yes`
+### Dry runs and confirmation
 
-Without `--yes`, `devices forget`, `devices deregister`, `groups replace`, `groups delete` and `routines delete` print what they would do and exit with code 2. Run the command once without `--yes` to check the target, then again with it.
+Every command that can change the account takes `--dry-run`. It resolves the targets, fetches the current lists, prints what would change, and exits 0 without sending a change. `groups add`, `groups remove` and `groups replace` print the members as a diff:
+
+```
+Group: "Kitchen" (amzn1.alexa.endpointGroup.…)
+= "Kitchen Lamp" (amzn1.alexa.endpoint.…)
+- "Old Speaker" (amzn1.alexa.endpoint.…)
++ "Coffee Plug" (amzn1.alexa.endpoint.…)
+```
+
+`+` is added, `-` is removed and `=` is kept. These lines print before every real change too. `--dry-run` also runs under read-only mode, because it holds every write.
+
+`devices forget`, `devices deregister`, `groups replace`, `groups delete` and `routines delete` need confirmation. With `--yes` they go ahead. Without it, on a terminal, they ask: type the group or device name (the id for `routines delete`) for delete, replace and deregister, or answer `y` for forget. Off a terminal, or with machine-readable output, they print what they would do and exit 3.
 
 `devices deregister` is hard to undo, and its request shape has not been tested against a live account. Commands marked experimental in `--help` (`routines delete`, and renaming a non-Echo endpoint) have the same caveat.
+
+### Cache
+
+Commands that take a device or group name read the lists from a cache file instead of asking Amazon every time. The file is `$XDG_CACHE_HOME/alexa-cli/<domain>-<hash>.json`, or `~/.cache/alexa-cli/` when `XDG_CACHE_HOME` is unset. The hash covers the cookie file path and the domain, so each account has its own file. It is written with mode 0600 in a 0700 directory, and holds names, ids, serial numbers and group members. It never holds cookies or Amazon's raw responses.
+
+- Lists older than 10 minutes are fetched again.
+- A name that matches nothing, or more than one thing, in the cached lists is looked up once more in freshly fetched lists before the command fails.
+- The destructive commands always fetch fresh lists.
+- List commands always fetch, and refresh the cache.
+- A successful change updates the cached lists, so a rename is found by its new name.
+- The target line says when the lists came from the cache, such as `Group: "Kitchen" (…) [cached 3m]`.
+- `--refresh` skips reading the cache for one command. `ALEXA_CACHE=off` turns it off. `alexa cache clear` deletes the current account's file.
+
+With a warm cache, a command such as `groups add --dry-run` sends no request at all; measured on a 76-endpoint account it takes about 40 ms against about 580 ms with `--refresh`. The cache is not used when cookies come only from `--cookie`.
 
 ### Global flags
 
@@ -89,14 +170,18 @@ Flags can go before or after the command.
 
 | Flag | Meaning |
 | --- | --- |
-| `--domain DOMAIN` | Amazon domain. Default `amazon.com`, or `ALEXA_DOMAIN`. |
-| `--cookies FILE` | Cookie file. Default `ALEXA_COOKIES_FILE`, then `~/.config/alexa-cli/cookies.txt`. |
+| `--profile NAME` | Use this profile from the config file. Default `ALEXA_PROFILE`, then the config's `default`. |
+| `--domain DOMAIN` | Amazon domain. Default `ALEXA_DOMAIN`, then the profile's domain, then `amazon.com`. |
+| `--cookies FILE` | Cookie file. Default `ALEXA_COOKIES_FILE`, then the profile's file, then `~/.config/alexa-cli/cookies.txt`. |
 | `--cookie name=value` | Add one cookie. Repeatable. |
 | `--base-url URL` | Send requests to this URL instead of `https://alexa.<domain>`. |
 | `--user-agent UA` | Override the User-Agent header. |
 | `--timeout DURATION` | Give up on one request attempt after this long, such as `10s`. Default `30s`. |
-| `--json` | Print JSON. Progress messages go to stderr so stdout stays parseable. |
-| `--verbose` | Print one line per request to stderr with method, path, status, protocol, connection reuse, connect time, time to first byte, total time, body size and attempt number, then the total wall time and request count. |
+| `-o, --output FORMAT` | `table`, `wide`, `json`, `jsonl`, `tsv` or `ids`. |
+| `--json` | Same as `-o json`. |
+| `--fields LIST` | Comma-separated columns or JSON keys to print. |
+| `--refresh` | Fetch every list from Amazon instead of using the cache. |
+| `--verbose` | Print one line per request to stderr with method, path, status, protocol, connection reuse, connect time, time to first byte, total time, body size and attempt number, then the total wall time and request count. Cache hits print a `cache:` line. |
 | `--read-only` | Refuse every command that can change the account. `ALEXA_READ_ONLY=1` does the same. |
 | `--version` | Print the version and exit. |
 
@@ -107,8 +192,11 @@ These flags belong to one command. Passing one to another command is a usage err
 | Flag | Command | Meaning |
 | --- | --- | --- |
 | `--alexa` | `devices list` | List Echo, Fire TV and other Alexa devices instead of smart-home endpoints. |
+| `--all`, `--category`, `--group`, `--name`, `--offline` | `devices list` | Filters; see [Tables and filters](#tables-and-filters). |
+| `--raw` | every command that contacts Amazon except `auth status` | Print Amazon's response body unchanged. |
 | `--allow-dms` | `devices forget` | Allow forgetting a DMS-backed device (Echo, Fire TV). |
 | `--reason TEXT` | `devices deregister` | Send a deregistration reason. |
+| `--dry-run` | every command that can change the account | Print what would change and exit 0 without changing anything. |
 | `--yes` | `devices forget`, `devices deregister`, `groups replace`, `groups delete`, `routines delete` | Confirm a destructive command. |
 | `--out FILE` | `cookies import` | File to write. |
 
@@ -118,11 +206,11 @@ A flag that takes a value never takes a following `--flag` as that value. `--rea
 
 ### Read-only mode
 
-`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `session check`, `devices list`, `groups list`, `routines list` and `version`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
+`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `groups list`, `routines list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
 
 ### Speed and reliability
 
-`devices list` and name resolution request a trimmed `CustomerSmartHome` selection, about 58 KB instead of 330 KB on a 76-endpoint account. `devices list --json` still prints Amazon's full response. If Amazon rejects the trimmed selection, the tool retries once with the full one and says so under `--verbose`.
+`devices list` and name resolution request a trimmed `CustomerSmartHome` selection, about 58 KB instead of 330 KB on a 76-endpoint account. `devices list --raw` prints Amazon's full response. If Amazon rejects the trimmed selection, the tool retries once with the full one and says so under `--verbose`.
 
 A command that needs several lists, such as `devices rename` or `groups add`, fetches them at the same time.
 
@@ -132,15 +220,49 @@ Ctrl-C stops the command with exit code 130. If a write was in flight, the tool 
 
 ### csrf cookie
 
-Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `session check`, `routines list` and `devices list --alexa` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
+Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `auth status`, `routines list` and `devices list --alexa` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
+
+### Session status
+
+`alexa auth status` prints the profile, domain, cookie file, cookie count, whether a csrf cookie is present, when the cookie file was written, and the earliest expiry among the `session-id`, `at-*` and `csrf` cookies. A cookie without an expiry shows as `no fixed expiry`. It then sends `GET /api/endpoints` (read) and, with a csrf cookie, the smallest `listDeviceGroups` query with the csrf header (write-auth), and prints `ok` or `failed` for each. It changes nothing. It exits 0 when both pass and 4 when the session expired or has no csrf cookie. `alexa session check` is the same command, kept for older scripts.
+
+Every command that contacts Amazon prints one warning on stderr when an auth cookie expires within 7 days. The warning is advisory: Amazon may end a session before or after its cookies expire. It also warns, as ssh does, when the cookie file is readable by other users, and names the `chmod 600` that fixes it.
+
+### Profiles
+
+`~/.config/alexa-cli/config.json` can name several accounts:
+
+```json
+{
+  "default": "home",
+  "profiles": {
+    "home": {"domain": "amazon.com", "cookies": "~/.config/alexa-cli/cookies.txt"},
+    "uk": {"domain": "amazon.co.uk"}
+  }
+}
+```
+
+`--profile NAME` or `ALEXA_PROFILE` picks a profile; otherwise `default` does. Each setting comes from the first of these that sets it: the flag (`--domain`, `--cookies`), the environment (`ALEXA_DOMAIN`, `ALEXA_COOKIES_FILE`), the profile, then the built-in default (`amazon.com`, `~/.config/alexa-cli/cookies.txt`). A profile without `cookies` uses `~/.config/alexa-cli/cookies-<name>.txt`; a relative path is relative to the config directory. `alexa cookies import --profile uk` writes that profile's file. Without a config file, everything works as before. A `routines` key is reserved for routines the tool will store itself.
+
+### Shell completion
+
+```sh
+source <(alexa completion bash)                                   # bash
+alexa completion zsh > "${fpath[1]}/_alexa"                       # zsh
+alexa completion fish > ~/.config/fish/completions/alexa.fish     # fish
+```
+
+The scripts complete commands, flags, `-o` formats, profile names, and device and group names. Names come from the cache file only: completion sends no request and never reads the cookie file. Run a list command once to fill the cache.
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success |
+| 0 | Success, including `--dry-run` |
 | 1 | Request or API failure |
-| 2 | Usage error, including a destructive command run without `--yes`, a flag the command does not take, and a command refused by read-only mode |
+| 2 | Usage error: an unknown command or flag, bad arguments, a flag the command does not take, a name that matches nothing or several things, or a command refused by read-only mode |
+| 3 | Refused or cancelled: a destructive command without `--yes` off a terminal, or a declined confirmation |
+| 4 | Authentication: the session expired (a redirect or HTTP 401), or the cookies or csrf cookie a command needs are missing. The message prints the steps to sign in again. |
 | 130 | Interrupted with Ctrl-C |
 
 ## How it protects your session
@@ -174,9 +296,9 @@ GitHub Actions runs these checks on Linux and macOS for every pull request and p
 The tests run against a local fake of the Alexa API and need no Amazon account. `internal/alexa/testdata` holds live responses from one account with every name, id and serial number replaced by `internal/tools/anonymize`:
 
 ```sh
-alexa devices list --json > /tmp/dump/endpoints_full.json
-alexa devices list --alexa --json > /tmp/dump/alexa_devices.json
-alexa groups list --json > /tmp/dump/groups.json
+alexa devices list --raw > /tmp/dump/endpoints_full.json
+alexa devices list --alexa --raw > /tmp/dump/alexa_devices.json
+alexa groups list --raw > /tmp/dump/groups.json
 go run ./internal/tools/anonymize -out internal/alexa/testdata /tmp/dump/*.json
 go test ./internal/alexa -run TestSummaryFixture -update
 ALEXA_ANON_SOURCE=/tmp/dump go test ./internal/alexa -run TestFixturesHoldNoSourceString
@@ -184,9 +306,20 @@ ALEXA_ANON_SOURCE=/tmp/dump go test ./internal/alexa -run TestFixturesHoldNoSour
 
 The last command checks that no name, id or serial from the dump survived. Delete the dump afterwards.
 
+`internal/cli/testdata/golden` holds every list command's output in every `-o` format, rendered from those fixtures. After a deliberate output change, review the diff and rewrite them with `go test ./internal/cli -run Golden -update`.
+
+### Live smoke test
+
+```sh
+scripts/smoke.sh
+```
+
+It builds the tool to a temporary directory and runs `auth status`, `endpoints`, `devices list`, `devices list --alexa`, `groups list` and `routines list` against your account with `ALEXA_READ_ONLY=1`, so it cannot change anything. Each must exit 0 and print valid JSON with an id and a name on every record, and a list that had records last time must not come back empty. It prints only counts and timings, never a name or id, and keeps the counts in `~/.cache/alexa-cli/smoke.json`. A run takes about 2 to 3 seconds. Run it locally or from launchd; it never runs in CI, because it needs your cookies.
+
 ```
 cmd/alexa/              entry point
 internal/alexa/         HTTP client, cookie parsing, GraphQL and REST calls, inventory loader, name resolution
-internal/cli/           command table, flag parsing, confirmation prompts, output and redaction
-internal/tools/anonymize/  turns --json dumps into test fixtures
+internal/cli/           command table, flags, config and profiles, cache file, confirmation, rendering, help, completion and redaction
+internal/tools/anonymize/  turns --raw dumps into test fixtures
+internal/tools/smokecheck/ read-only live smoke test, run by scripts/smoke.sh
 ```

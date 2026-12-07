@@ -203,7 +203,7 @@ func TestImportWarnsAboutMissingSessionIDAndCSRF(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "cookies.txt")
 	code, stdout, stderr := runImport(strings.NewReader(`curl 'https://alexa.amazon.com/' -b 'ubid-main=1'`), nil, "--out", out)
 	want := "warning: no session-id cookie; Amazon will probably not accept this session\n" +
-		"warning: no csrf cookie; every command except endpoints, session check, routines list and devices list --alexa will refuse to run\n"
+		"warning: no csrf cookie; every command except endpoints, auth status, routines list and devices list --alexa will refuse to run\n"
 	if code != 0 || stdout != "Wrote 1 cookies to "+out+"\nNames: ubid-main\n" || stderr != want {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -229,9 +229,9 @@ func TestCommandsReadDefaultCookieFile(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/endpoints"] = `{"websiteApiUrl":"https://na-api-alexa.amazon.com"}`
 	var out, errb bytes.Buffer
-	code := Run([]string{"--base-url", base, "session", "check"}, strings.NewReader(""), &out, &errb,
+	code := Run([]string{"--base-url", base, "endpoints"}, strings.NewReader(""), &out, &errb,
 		func(k string) string { return map[string]string{"HOME": home}[k] })
-	if code != 0 || out.String() != "session ok\n" {
+	if code != 0 || out.String() != "https://na-api-alexa.amazon.com\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, out.String(), errb.String())
 	}
 }
@@ -242,9 +242,9 @@ func TestMissingDefaultCookieFileIsNamedInError(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := Run([]string{"--base-url", base, "session", "check"}, strings.NewReader(""), &out, &errb,
 		func(k string) string { return map[string]string{"HOME": home}[k] })
-	want := "alexa: no cookies: the default cookie file " + filepath.Join(home, ".config", "alexa-cli", "cookies.txt") +
+	want := "alexa: no cookies: the cookie file " + filepath.Join(home, ".config", "alexa-cli", "cookies.txt") +
 		" does not exist; create it with alexa cookies import, or pass --cookies FILE, set ALEXA_COOKIES_FILE, or use --cookie name=value\n"
-	if code != 2 || errb.String() != want {
+	if code != 4 || errb.String() != want {
 		t.Errorf("code=%d stderr=%q", code, errb.String())
 	}
 	if len(f.requests) != 0 {

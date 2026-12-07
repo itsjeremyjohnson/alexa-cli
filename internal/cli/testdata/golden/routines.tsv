@@ -1,0 +1,4 @@
+name	status	id	triggers
+Good night	ENABLED	amzn1.alexa.automation.11111111-aaaa-bbbb-cccc-000000000001	CustomUtterance "good night" / "bedtime"
+Sunrise	DISABLED	amzn1.alexa.automation.11111111-aaaa-bbbb-cccc-000000000002	Schedule
+--- stderr
