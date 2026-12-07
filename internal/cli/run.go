@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -47,6 +46,9 @@ func orDash(s string) string {
 // have happened and returns a usage error (exit 2).
 func (a *app) confirm(action string) error {
 	if a.opts.yes {
+		if a.client != nil {
+			a.client.ReleaseWrites()
+		}
 		return nil
 	}
 	fmt.Fprintf(a.info(), "Would %s.\n", action)
@@ -105,12 +107,16 @@ func runDevicesList(a *app, _ []string) error {
 		a.table([]string{"SERIAL", "NAME", "DEVICE TYPE"}, rows)
 		return nil
 	}
-	eps, data, err := a.client.Endpoints(a.ctx)
+	if a.opts.json {
+		_, data, err := a.client.EndpointsFull(a.ctx)
+		if err != nil {
+			return err
+		}
+		return a.printJSON(data)
+	}
+	eps, err := a.client.Endpoints(a.ctx)
 	if err != nil {
 		return err
-	}
-	if a.opts.json {
-		return a.printJSON(data)
 	}
 	rows := make([][]string, 0, len(eps))
 	for _, e := range eps {
@@ -127,246 +133,97 @@ func runDevicesList(a *app, _ []string) error {
 	return nil
 }
 
-func endpointCandidates(eps []alexa.Endpoint) []candidate {
-	cs := make([]candidate, 0, len(eps))
-	for _, e := range eps {
-		cs = append(cs, candidate{ids: dedupe([]string{e.Key(), e.ID, e.ApplianceID}), name: e.Name})
+// needLists reports whether resolving args needs the lists: always in exact
+// mode, and in substring mode unless every argument is id-shaped (those are
+// used as given, with no request).
+func needLists(mode alexa.Mode, args ...string) bool {
+	if mode == alexa.MatchExact {
+		return true
 	}
-	return cs
-}
-
-// endpointResolver resolves device arguments to smart-home endpoints. It
-// lists endpoints, and Alexa devices for the fallback, at most once each, and
-// only when an argument is not an id.
-type endpointResolver struct {
-	a         *app
-	mode      matchMode
-	endpoints []alexa.Endpoint
-	cands     []candidate
-	devs      []alexa.AlexaDevice
-	devsOK    bool
-}
-
-// In substring mode an id-shaped argument is used as given. In exact mode
-// (destructive commands) it is checked against the list so an alias shared by
-// two endpoints is refused; an id the list does not show is still used as
-// given.
-func (r *endpointResolver) resolve(arg string) (candidate, error) {
-	if looksLikeID(arg) && r.mode == matchSubstring {
-		return candidate{ids: []string{arg}}, nil
-	}
-	if r.cands == nil {
-		eps, _, err := r.a.client.Endpoints(r.a.ctx)
-		if err != nil {
-			return candidate{}, err
-		}
-		r.endpoints = eps
-		r.cands = endpointCandidates(eps)
-	}
-	c, err := resolve("device", arg, r.cands, r.mode)
-	if nf := (*notFoundError)(nil); err == nil || !errors.As(err, &nf) {
-		return c, err
-	}
-	c, err = r.viaAlexaDevice(arg, err)
-	if nf := (*notFoundError)(nil); errors.As(err, &nf) && looksLikeID(arg) {
-		return candidate{ids: []string{arg}}, nil
-	}
-	return c, err
-}
-
-// viaAlexaDevice is the fallback for an argument that names no endpoint: it
-// matches the argument against the Alexa-device list (serial or name) and
-// returns the endpoint carrying that device's serial number. Echo and Fire TV
-// devices may be known to the user only by serial or Alexa-device name.
-func (r *endpointResolver) viaAlexaDevice(arg string, notFound error) (candidate, error) {
-	if !r.devsOK {
-		devs, _, err := r.a.client.AlexaDevices(r.a.ctx)
-		if err != nil {
-			return candidate{}, err
-		}
-		r.devs, r.devsOK = devs, true
-	}
-	cs := make([]candidate, 0, len(r.devs))
-	for _, d := range r.devs {
-		cs = append(cs, candidate{ids: []string{d.SerialNumber}, name: d.AccountName})
-	}
-	dev, err := resolve("Alexa device", arg, cs, r.mode)
-	if nf := (*notFoundError)(nil); errors.As(err, &nf) {
-		return candidate{}, notFound
-	} else if err != nil {
-		return candidate{}, err
-	}
-	var matches []candidate
-	for _, e := range r.endpoints {
-		if e.SerialNumber != "" && e.SerialNumber == dev.id() {
-			matches = append(matches, candidate{ids: []string{e.Key()}, name: e.Name,
-				via: &viaAlexaDevice{name: dev.name, serial: dev.id()}})
+	for _, arg := range args {
+		if !alexa.LooksLikeID(arg) {
+			return true
 		}
 	}
-	switch len(matches) {
-	case 1:
-		return matches[0], nil
-	case 0:
-		return candidate{}, usagef("%q is the Alexa device %q (%s) but no smart-home endpoint carries that serial number; run `alexa devices list` and pass an endpoint id",
-			arg, dev.name, dev.id())
-	}
-	return candidate{}, usagef("%q is the Alexa device %q (%s), and %d endpoints carry that serial number; pass an endpoint id:\n%s",
-		arg, dev.name, dev.id(), len(matches), listCandidates(matches))
+	return false
 }
 
-func (a *app) resolveGroup(arg string, mode matchMode) (candidate, error) {
-	if looksLikeID(arg) && mode == matchSubstring {
-		return candidate{ids: []string{arg}}, nil
+// endpointOf returns the endpoint half of a resolved device. An Alexa
+// device that no endpoint carries cannot be a group member or be forgotten.
+func endpointOf(arg string, d alexa.Device) (*alexa.Endpoint, error) {
+	if d.Endpoint == nil {
+		return nil, usagef("%q is the Alexa device %q (%s) but no smart-home endpoint carries that serial number; run `alexa devices list` and pass an endpoint id",
+			arg, d.Alexa.AccountName, d.Alexa.SerialNumber)
 	}
-	groups, _, err := a.client.Groups(a.ctx)
+	return d.Endpoint, nil
+}
+
+// endpointLabel renders an endpoint target as `"name" (id)`, or just the id
+// when the name is not known, followed by its Alexa device when that has a
+// different name.
+func endpointLabel(d alexa.Device) string {
+	l := d.Endpoint.Key()
+	if d.Endpoint.Name != "" {
+		l = fmt.Sprintf("%q (%s)", d.Endpoint.Name, d.Endpoint.Key())
+	}
+	if n := d.AlexaName(); n != "" {
+		l += fmt.Sprintf(", Alexa device %q (%s)", n, d.Alexa.SerialNumber)
+	}
+	return l
+}
+
+func groupLabel(g alexa.Group) string {
+	if g.Name == "" {
+		return g.ID
+	}
+	return fmt.Sprintf("%q (%s)", g.Name, g.ID)
+}
+
+// resolveEndpoint resolves one device argument that must be an endpoint.
+func (a *app) resolveEndpoint(arg string, mode alexa.Mode) (alexa.Device, error) {
+	var need alexa.Need
+	if needLists(mode, arg) {
+		need = alexa.NeedDevices
+	}
+	h, err := a.load(need)
 	if err != nil {
-		return candidate{}, err
+		return alexa.Device{}, err
 	}
-	cs := make([]candidate, 0, len(groups))
-	for _, g := range groups {
-		cs = append(cs, candidate{ids: []string{g.ID}, name: g.Name})
+	d, err := alexa.ResolveDevice(arg, h.Devices(), mode)
+	if err != nil {
+		return alexa.Device{}, err
 	}
-	c, err := resolve("group", arg, cs, mode)
-	if nf := (*notFoundError)(nil); errors.As(err, &nf) && looksLikeID(arg) {
-		return candidate{ids: []string{arg}}, nil
+	if _, err := endpointOf(arg, d); err != nil {
+		return alexa.Device{}, err
 	}
-	return c, err
-}
-
-// renameTarget is one possible target of devices rename: an Alexa device
-// (renamed over REST) or a smart-home endpoint (renamed over GraphQL).
-type renameTarget struct {
-	dev *alexa.AlexaDevice
-	ep  *alexa.Endpoint
-}
-
-func (t renameTarget) serial() string {
-	if t.dev != nil {
-		return t.dev.SerialNumber
-	}
-	return t.ep.SerialNumber
-}
-
-func (t renameTarget) cand() candidate {
-	if t.dev != nil {
-		return candidate{ids: []string{t.dev.SerialNumber}, name: t.dev.AccountName}
-	}
-	return candidate{ids: []string{t.ep.Key()}, name: t.ep.Name}
-}
-
-func (t renameTarget) describe() string {
-	if t.dev != nil {
-		return "Alexa device " + label(t.cand())
-	}
-	return "endpoint " + label(t.cand())
-}
-
-// collapse merges an Alexa device and an endpoint that carry the same serial
-// number into one target, keeping the Alexa device (its REST rename is the
-// one the app uses). The result keeps first-seen order.
-func collapse(ts []renameTarget) []renameTarget {
-	var out []renameTarget
-	for _, t := range ts {
-		merged := false
-		for i, o := range out {
-			if t.serial() != "" && t.serial() == o.serial() && (t.dev == nil) != (o.dev == nil) {
-				if t.dev != nil {
-					out[i] = t
-				}
-				merged = true
-				break
-			}
-		}
-		if !merged {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// pickRenameTarget applies the rename rule across both inventories: an exact
-// match (endpoint id alias or name, Alexa-device serial or name) beats any
-// partial one, and more than one distinct device at the same level is an
-// error.
-func pickRenameTarget(arg string, eps []alexa.Endpoint, devs []alexa.AlexaDevice) (renameTarget, error) {
-	low := strings.ToLower(arg)
-	var exact, partial []renameTarget
-	for i := range eps {
-		e := &eps[i]
-		n := strings.ToLower(e.Name)
-		isID := false
-		for _, id := range []string{e.Key(), e.ID, e.ApplianceID} {
-			if id != "" && id == arg {
-				isID = true
-			}
-		}
-		switch {
-		case isID || (n != "" && n == low):
-			exact = append(exact, renameTarget{ep: e})
-		case n != "" && strings.Contains(n, low):
-			partial = append(partial, renameTarget{ep: e})
-		}
-	}
-	for i := range devs {
-		d := &devs[i]
-		n := strings.ToLower(d.AccountName)
-		switch {
-		case (d.SerialNumber != "" && d.SerialNumber == arg) || (n != "" && n == low):
-			exact = append(exact, renameTarget{dev: d})
-		case n != "" && strings.Contains(n, low):
-			partial = append(partial, renameTarget{dev: d})
-		}
-	}
-	list := func(ts []renameTarget) string {
-		lines := make([]string, len(ts))
-		for i, t := range ts {
-			lines[i] = "  " + t.describe()
-		}
-		return strings.Join(lines, "\n")
-	}
-	if ts := collapse(exact); len(ts) == 1 {
-		return ts[0], nil
-	} else if len(ts) > 1 {
-		return renameTarget{}, usagef("%q exactly names %d different devices; pass an endpoint id or a serial number:\n%s", arg, len(ts), list(ts))
-	}
-	if ts := collapse(partial); len(ts) == 1 {
-		return ts[0], nil
-	} else if len(ts) > 1 {
-		return renameTarget{}, usagef("%q matches %d devices; use an id or a longer name:\n%s", arg, len(ts), list(ts))
-	}
-	return renameTarget{}, &notFoundError{usageError{fmt.Sprintf("no device matches %q", arg)}}
+	return d, nil
 }
 
 func runDevicesRename(a *app, args []string) error {
 	arg, newName := args[0], args[1]
 	// Both lists are always loaded, even for an id-shaped argument: an
 	// Alexa device's serial number can look like a UUID.
-	devs, _, err := a.client.AlexaDevices(a.ctx)
+	h, err := a.load(alexa.NeedDevices)
 	if err != nil {
 		return err
 	}
-	eps, _, err := a.client.Endpoints(a.ctx)
+	d, err := alexa.ResolveDevice(arg, h.Devices(), alexa.MatchSubstring)
 	if err != nil {
 		return err
 	}
-	t, err := pickRenameTarget(arg, eps, devs)
-	if nf := (*notFoundError)(nil); errors.As(err, &nf) && looksLikeID(arg) {
-		// A valid endpoint id the list does not show is used as given.
-		t, err = renameTarget{ep: &alexa.Endpoint{EndpointID: arg}}, nil
-	}
-	if err != nil {
-		return err
-	}
-	if d := t.dev; d != nil {
-		fmt.Fprintf(a.info(), "Renaming %s to %q with PUT /api/devices-v2/device/%s\n", t.describe(), newName, d.SerialNumber)
-		body, err := a.client.RenameAlexaDevice(a.ctx, *d, newName)
+	// A device with an Alexa-device half is renamed with the REST call the
+	// app uses; a plain endpoint with SetEndpointFriendlyName.
+	if al := d.Alexa; al != nil {
+		fmt.Fprintf(a.info(), "Renaming Alexa device %q (%s) to %q with PUT /api/devices-v2/device/%s\n",
+			al.AccountName, al.SerialNumber, newName, al.SerialNumber)
+		body, err := a.client.RenameAlexaDevice(a.ctx, *al, newName)
 		if err != nil {
 			return err
 		}
 		return a.done(body, "Renamed.")
 	}
-	fmt.Fprintf(a.info(), "Renaming %s to %q with SetEndpointFriendlyName (experimental)\n", t.describe(), newName)
-	data, err := a.client.SetEndpointFriendlyName(a.ctx, t.ep.Key(), newName)
+	fmt.Fprintf(a.info(), "Renaming endpoint %s to %q with SetEndpointFriendlyName (experimental)\n", endpointLabel(d), newName)
+	data, err := a.client.SetEndpointFriendlyName(a.ctx, d.Endpoint.Key(), newName)
 	if err != nil {
 		return err
 	}
@@ -374,15 +231,15 @@ func runDevicesRename(a *app, args []string) error {
 }
 
 func runDevicesForget(a *app, args []string) error {
-	c, err := (&endpointResolver{a: a, mode: matchExact}).resolve(args[0])
+	d, err := a.resolveEndpoint(args[0], alexa.MatchExact)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.info(), "Target endpoint: %s\n", label(c))
-	if err := a.confirm(fmt.Sprintf("forget endpoint %s (allowDmsBackedEndpoint=%t)", label(c), a.opts.allowDMS)); err != nil {
+	fmt.Fprintf(a.info(), "Target endpoint: %s\n", endpointLabel(d))
+	if err := a.confirm(fmt.Sprintf("forget endpoint %s (allowDmsBackedEndpoint=%t)", endpointLabel(d), a.opts.allowDMS)); err != nil {
 		return err
 	}
-	data, err := a.client.ForgetEndpoint(a.ctx, c.id(), a.opts.allowDMS)
+	data, err := a.client.ForgetEndpoint(a.ctx, d.Endpoint.Key(), a.opts.allowDMS)
 	if err != nil {
 		return err
 	}
@@ -390,19 +247,19 @@ func runDevicesForget(a *app, args []string) error {
 }
 
 func runDevicesDeregister(a *app, args []string) error {
-	c, err := (&endpointResolver{a: a, mode: matchExact}).resolve(args[0])
+	d, err := a.resolveEndpoint(args[0], alexa.MatchExact)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.info(), "Target endpoint: %s\n", label(c))
-	action := fmt.Sprintf("deregister endpoint %s (hard to undo)", label(c))
+	fmt.Fprintf(a.info(), "Target endpoint: %s\n", endpointLabel(d))
+	action := fmt.Sprintf("deregister endpoint %s (hard to undo)", endpointLabel(d))
 	if a.opts.reason != nil {
-		action = fmt.Sprintf("deregister endpoint %s with reason %q (hard to undo)", label(c), *a.opts.reason)
+		action = fmt.Sprintf("deregister endpoint %s with reason %q (hard to undo)", endpointLabel(d), *a.opts.reason)
 	}
 	if err := a.confirm(action); err != nil {
 		return err
 	}
-	data, err := a.client.DeregisterEndpoint(a.ctx, c.id(), a.opts.reason)
+	data, err := a.client.DeregisterEndpoint(a.ctx, d.Endpoint.Key(), a.opts.reason)
 	if err != nil {
 		return err
 	}
@@ -438,8 +295,52 @@ func runGroupsList(a *app, _ []string) error {
 	return nil
 }
 
+// groupTarget resolves a group argument and member arguments together. The
+// lists both need are fetched concurrently in one load. mode sets how both
+// may be matched; replace uses MatchExact because a wrong member silently
+// drops every other device from the group.
+func (a *app) groupTarget(group *string, members []string, mode alexa.Mode) (alexa.Group, []string, []string, error) {
+	var need alexa.Need
+	if group != nil && needLists(mode, *group) {
+		need |= alexa.NeedGroups
+	}
+	if len(members) > 0 && needLists(mode, members...) {
+		need |= alexa.NeedDevices
+	}
+	h, err := a.load(need)
+	if err != nil {
+		return alexa.Group{}, nil, nil, err
+	}
+	var g alexa.Group
+	if group != nil {
+		if g, err = alexa.ResolveGroup(*group, h.Groups, mode); err != nil {
+			return alexa.Group{}, nil, nil, err
+		}
+	}
+	devs := h.Devices()
+	seen := map[string]bool{}
+	var ids, labels []string
+	for _, m := range members {
+		d, err := alexa.ResolveDevice(m, devs, mode)
+		if err != nil {
+			return alexa.Group{}, nil, nil, err
+		}
+		e, err := endpointOf(m, d)
+		if err != nil {
+			return alexa.Group{}, nil, nil, err
+		}
+		if seen[e.Key()] {
+			continue
+		}
+		seen[e.Key()] = true
+		ids = append(ids, e.Key())
+		labels = append(labels, endpointLabel(d))
+	}
+	return g, ids, labels, nil
+}
+
 func runGroupsCreate(a *app, args []string) error {
-	ids, labels, err := a.resolveMembers(args[1:], matchSubstring)
+	_, ids, labels, err := a.groupTarget(nil, args[1:], alexa.MatchSubstring)
 	if err != nil {
 		return err
 	}
@@ -455,52 +356,26 @@ func runGroupsCreate(a *app, args []string) error {
 }
 
 func runGroupsRename(a *app, args []string) error {
-	g, err := a.resolveGroup(args[0], matchSubstring)
+	g, _, _, err := a.groupTarget(&args[0], nil, alexa.MatchSubstring)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.info(), "Renaming group %s to %q\n", label(g), args[1])
-	data, err := a.client.RenameGroup(a.ctx, g.id(), args[1])
+	fmt.Fprintf(a.info(), "Renaming group %s to %q\n", groupLabel(g), args[1])
+	data, err := a.client.RenameGroup(a.ctx, g.ID, args[1])
 	if err != nil {
 		return err
 	}
 	return a.done(data, "Renamed.")
 }
 
-// resolveMembers resolves device arguments with the given matching mode,
-// dropping repeats and keeping the first occurrence.
-func (a *app) resolveMembers(args []string, mode matchMode) (ids, labels []string, err error) {
-	r := &endpointResolver{a: a, mode: mode}
-	seen := map[string]bool{}
-	for _, m := range args {
-		c, err := r.resolve(m)
-		if err != nil {
-			return nil, nil, err
-		}
-		if seen[c.id()] {
-			continue
-		}
-		seen[c.id()] = true
-		ids = append(ids, c.id())
-		labels = append(labels, label(c))
-	}
-	return ids, labels, nil
-}
-
-// groupTarget resolves the group and member arguments of add, remove and
-// replace, printing the resolved target. mode sets how both the group and
-// the member arguments may be matched; replace uses matchExact because a
-// wrong member silently drops every other device from the group.
-func (a *app) groupTarget(verb string, args []string, mode matchMode) (candidate, []string, []string, error) {
-	g, err := a.resolveGroup(args[0], mode)
+// groupMembers resolves the group and members of add, remove and replace
+// and prints the resolved target.
+func (a *app) groupMembers(verb string, args []string, mode alexa.Mode) (alexa.Group, []string, []string, error) {
+	g, ids, labels, err := a.groupTarget(&args[0], args[1:], mode)
 	if err != nil {
-		return candidate{}, nil, nil, err
+		return alexa.Group{}, nil, nil, err
 	}
-	ids, labels, err := a.resolveMembers(args[1:], mode)
-	if err != nil {
-		return candidate{}, nil, nil, err
-	}
-	fmt.Fprintf(a.info(), "Group: %s\n", label(g))
+	fmt.Fprintf(a.info(), "Group: %s\n", groupLabel(g))
 	if len(labels) == 0 {
 		fmt.Fprintf(a.info(), "%s: (none)\n", verb)
 	}
@@ -511,11 +386,11 @@ func (a *app) groupTarget(verb string, args []string, mode matchMode) (candidate
 }
 
 func runGroupsAdd(a *app, args []string) error {
-	g, ids, _, err := a.groupTarget("Add", args, matchSubstring)
+	g, ids, _, err := a.groupMembers("Add", args, alexa.MatchSubstring)
 	if err != nil {
 		return err
 	}
-	data, err := a.client.AddToGroup(a.ctx, g.id(), ids)
+	data, err := a.client.AddToGroup(a.ctx, g.ID, ids)
 	if err != nil {
 		return err
 	}
@@ -523,11 +398,11 @@ func runGroupsAdd(a *app, args []string) error {
 }
 
 func runGroupsRemove(a *app, args []string) error {
-	g, ids, _, err := a.groupTarget("Remove", args, matchSubstring)
+	g, ids, _, err := a.groupMembers("Remove", args, alexa.MatchSubstring)
 	if err != nil {
 		return err
 	}
-	data, err := a.client.RemoveFromGroup(a.ctx, g.id(), ids)
+	data, err := a.client.RemoveFromGroup(a.ctx, g.ID, ids)
 	if err != nil {
 		return err
 	}
@@ -535,18 +410,18 @@ func runGroupsRemove(a *app, args []string) error {
 }
 
 func runGroupsReplace(a *app, args []string) error {
-	g, ids, labels, err := a.groupTarget("Set member", args, matchExact)
+	g, ids, labels, err := a.groupMembers("Set member", args, alexa.MatchExact)
 	if err != nil {
 		return err
 	}
-	action := fmt.Sprintf("replace all members of group %s with: %s", label(g), strings.Join(labels, ", "))
+	action := fmt.Sprintf("replace all members of group %s with: %s", groupLabel(g), strings.Join(labels, ", "))
 	if len(ids) == 0 {
-		action = fmt.Sprintf("remove every member from group %s", label(g))
+		action = fmt.Sprintf("remove every member from group %s", groupLabel(g))
 	}
 	if err := a.confirm(action); err != nil {
 		return err
 	}
-	data, err := a.client.ReplaceGroupMembers(a.ctx, g.id(), ids)
+	data, err := a.client.ReplaceGroupMembers(a.ctx, g.ID, ids)
 	if err != nil {
 		return err
 	}
@@ -554,15 +429,15 @@ func runGroupsReplace(a *app, args []string) error {
 }
 
 func runGroupsDelete(a *app, args []string) error {
-	g, err := a.resolveGroup(args[0], matchExact)
+	g, _, _, err := a.groupTarget(&args[0], nil, alexa.MatchExact)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.info(), "Target group: %s\n", label(g))
-	if err := a.confirm(fmt.Sprintf("delete group %s", label(g))); err != nil {
+	fmt.Fprintf(a.info(), "Target group: %s\n", groupLabel(g))
+	if err := a.confirm(fmt.Sprintf("delete group %s", groupLabel(g))); err != nil {
 		return err
 	}
-	data, err := a.client.DeleteGroup(a.ctx, g.id())
+	data, err := a.client.DeleteGroup(a.ctx, g.ID)
 	if err != nil {
 		return err
 	}

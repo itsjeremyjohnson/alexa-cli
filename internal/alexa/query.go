@@ -3,7 +3,34 @@ package alexa
 // GraphQL documents the Alexa service expects.
 // Operation and variable names must stay exactly as they are.
 
-const queryCustomerSmartHome = `query CustomerSmartHome {
+// queryEndpointsSummary selects only what tables and name resolution read.
+// It returns about an eighth of queryEndpointsFull's bytes. The operation
+// name and the endpoints(...) arguments match the full document.
+// applianceNetworkState is a JSON scalar, so it takes no sub-selection.
+const queryEndpointsSummary = `query CustomerSmartHome {
+  endpoints(endpointsQueryParams: { paginationParams: { disablePagination: true } }) {
+    items {
+      endpointId
+      id
+      friendlyName
+      displayCategories { all { value } }
+      friendlyNameObject { value { text } }
+      legacyIdentifiers {
+        dmsIdentifier {
+          deviceType { type value { text } }
+          deviceSerialNumber { type value { text } }
+        }
+      }
+      isEnabled
+      serialNumber { type value { text } }
+      legacyAppliance { applianceId isEnabled applianceNetworkState }
+    }
+  }
+}`
+
+// queryEndpointsFull is the document the web app sends. Its legacyAppliance
+// selection is most of the response; --json prints it.
+const queryEndpointsFull = `query CustomerSmartHome {
   endpoints(endpointsQueryParams: { paginationParams: { disablePagination: true } }) {
     items {
       endpointId

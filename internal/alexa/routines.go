@@ -39,25 +39,40 @@ func (c *Client) Routines(ctx context.Context) ([]Routine, []byte, error) {
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, nil, fmt.Errorf("GET /api%s: response is not a JSON array of routines", path)
 	}
-	var out []Routine
-	for _, a := range list {
-		r := Routine{
-			AutomationID: str(field(a, "automationId")),
-			Name:         str(field(a, "name")),
-			Status:       str(field(a, "status")),
+	out := make([]Routine, 0, len(list))
+	for _, raw := range list {
+		var w wireRoutine
+		if err := decodeLenient(raw, &w); err != nil {
+			return nil, nil, fmt.Errorf("GET /api%s: unexpected routine shape: %w", path, err)
 		}
-		for _, t := range items(field(a, "triggers")) {
-			r.Triggers = append(r.Triggers, describeTrigger(t))
+		r := Routine{AutomationID: string(w.AutomationID), Name: string(w.Name), Status: string(w.Status)}
+		for _, t := range w.Triggers {
+			r.Triggers = append(r.Triggers, t.describe())
 		}
 		out = append(out, r)
 	}
 	return out, body, nil
 }
 
-// describeTrigger gives the trigger type and, for CustomUtterance, the
-// phrase(s) that start the routine.
-func describeTrigger(t json.RawMessage) string {
-	typ := str(field(t, "type"))
+type wireRoutine struct {
+	AutomationID flexString    `json:"automationId"`
+	Name         flexString    `json:"name"`
+	Status       flexString    `json:"status"`
+	Triggers     []wireTrigger `json:"triggers"`
+}
+
+type wireTrigger struct {
+	Type    flexString `json:"type"`
+	Payload struct {
+		Utterance  flexString   `json:"utterance"`
+		Utterances []flexString `json:"utterances"`
+	} `json:"payload"`
+}
+
+// describe gives the trigger type and, for CustomUtterance, the phrase(s)
+// that start the routine.
+func (t wireTrigger) describe() string {
+	typ := string(t.Type)
 	if typ == "" {
 		typ = "?"
 	}
@@ -65,12 +80,12 @@ func describeTrigger(t json.RawMessage) string {
 		return typ
 	}
 	var phrases []string
-	if u := str(field(t, "payload", "utterance")); u != "" {
-		phrases = append(phrases, u)
+	if t.Payload.Utterance != "" {
+		phrases = append(phrases, string(t.Payload.Utterance))
 	}
-	for _, u := range items(field(t, "payload", "utterances")) {
-		if s := str(u); s != "" {
-			phrases = append(phrases, s)
+	for _, u := range t.Payload.Utterances {
+		if u != "" {
+			phrases = append(phrases, string(u))
 		}
 	}
 	if len(phrases) == 0 {

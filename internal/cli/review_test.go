@@ -73,8 +73,8 @@ func TestRenameExactMatchesOnTwoDifferentDevicesIsUsageError(t *testing.T) {
 		`[{"endpointId":"amzn1.alexa.endpoint.den","friendlyName":"Den"}]`,
 		`[{"accountName":"den","serialNumber":"G0DEN","deviceType":"T","deviceAccountId":"A"}]`)
 	code, _, stderr := run(base, "devices", "rename", "Den", "New")
-	want := "alexa: \"Den\" exactly names 2 different devices; pass an endpoint id or a serial number:\n" +
-		"  endpoint \"Den\" (amzn1.alexa.endpoint.den)\n  Alexa device \"den\" (G0DEN)\n"
+	want := "alexa: \"Den\" exactly names 2 devices; pass an id:\n" +
+		"  G0DEN  den (Alexa device)\n  amzn1.alexa.endpoint.den  Den\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
@@ -89,7 +89,7 @@ func TestRenamePartialMatchInEachInventoryIsAmbiguous(t *testing.T) {
 		`[{"accountName":"Office Echo","serialNumber":"G0OFF","deviceType":"T","deviceAccountId":"A"}]`)
 	code, _, stderr := run(base, "devices", "rename", "office", "New")
 	want := "alexa: \"office\" matches 2 devices; use an id or a longer name:\n" +
-		"  endpoint \"Office Lamp\" (amzn1.alexa.endpoint.lamp)\n  Alexa device \"Office Echo\" (G0OFF)\n"
+		"  G0OFF  Office Echo (Alexa device)\n  amzn1.alexa.endpoint.lamp  Office Lamp\n"
 	if code != 2 || stderr != want {
 		t.Errorf("code=%d stderr=%q", code, stderr)
 	}
@@ -207,7 +207,7 @@ func TestJSONOutputOfInvalidBodyFailsWithoutPrinting(t *testing.T) {
 	f, base := newFake(t)
 	f.rest["GET /api/devices-v2/device?cached=false"] = "<html>not json</html>"
 	code, stdout, stderr := run(base, "devices", "list", "--alexa", "--json")
-	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "alexa: response is not valid JSON") {
+	if code != 1 || stdout != "" || stderr != "alexa: GET /api/devices-v2/device?cached=false: response is not a device list\n" {
 		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

@@ -10,7 +10,10 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/itsjeremyjohnson/alexa-cli/internal/alexa"
 )
@@ -20,6 +23,8 @@ const (
 	exitOK    = 0
 	exitFail  = 1
 	exitUsage = 2
+	// exitInterrupted follows the shell convention for SIGINT (128+2).
+	exitInterrupted = 130
 )
 
 // usageError marks a mistake in how the tool was called, including a missing
@@ -36,8 +41,11 @@ type options struct {
 	cookies   string
 	cookieKV  []string
 	userAgent string
+	timeout   time.Duration
 	json      bool
 	verbose   bool
+	readOnly  bool
+	version   bool
 	yes       bool
 	alexa     bool
 	allowDMS  bool
@@ -45,12 +53,14 @@ type options struct {
 	out       string  // cookies import: output file
 	help      bool
 	args      []string
+	// seen lists the flags given, in order, for the per-command check.
+	seen []string
 }
 
-var valueFlags = map[string]bool{"domain": true, "base-url": true, "cookies": true, "cookie": true, "user-agent": true, "reason": true, "out": true}
-
 // parseArgs accepts flags anywhere on the command line, so global flags can
-// come before or after the subcommand. "--" ends flag parsing.
+// come before or after the subcommand. "--" ends flag parsing. Any flag a
+// command declares is parsed here; whether the chosen command takes it is
+// checked once the command is known.
 func parseArgs(argv []string) (*options, error) {
 	o := &options{}
 	for i := 0; i < len(argv); i++ {
@@ -68,69 +78,75 @@ func parseArgs(argv []string) (*options, error) {
 			continue
 		}
 		name, val, hasVal := strings.Cut(a[2:], "=")
-		if valueFlags[name] {
-			if !hasVal {
-				// "--" always ends flag parsing and is never a flag value;
-				// use --name=-- to pass it literally.
-				if i+1 >= len(argv) || argv[i+1] == "--" {
-					return o, usagef("flag --%s needs a value", name)
-				}
-				// A following flag is a forgotten value, not the value: taking
-				// it would also drop that flag, such as --yes.
-				if next := argv[i+1]; strings.HasPrefix(next, "--") {
-					return o, usagef("flag --%s needs a value; to pass a value starting with --, write --%s=VALUE", name, name)
-				}
-				i++
-				val = argv[i]
-			}
-			switch name {
-			case "domain":
-				o.domain = val
-			case "base-url":
-				o.baseURL = val
-			case "cookies":
-				o.cookies = val
-			case "cookie":
-				o.cookieKV = append(o.cookieKV, val)
-			case "user-agent":
-				o.userAgent = val
-			case "reason":
-				o.reason = &val
-			case "out":
-				o.out = val
-			}
-			continue
-		}
-		if hasVal {
-			return o, usagef("flag --%s takes no value", name)
-		}
-		switch name {
-		case "json":
-			o.json = true
-		case "verbose":
-			o.verbose = true
-		case "yes":
-			o.yes = true
-		case "alexa":
-			o.alexa = true
-		case "allow-dms":
-			o.allowDMS = true
-		default:
+		f, ok := flagsByName[name]
+		if !ok {
 			return o, usagef("unknown flag --%s", name)
+		}
+		o.seen = append(o.seen, name)
+		if f.Value == "" {
+			if hasVal {
+				return o, usagef("flag --%s takes no value", name)
+			}
+		} else if !hasVal {
+			// "--" always ends flag parsing and is never a flag value;
+			// use --name=-- to pass it literally.
+			if i+1 >= len(argv) || argv[i+1] == "--" {
+				return o, usagef("flag --%s needs a value", name)
+			}
+			// A following flag is a forgotten value, not the value: taking
+			// it would also drop that flag, such as --yes.
+			if next := argv[i+1]; strings.HasPrefix(next, "--") {
+				return o, usagef("flag --%s needs a value; to pass a value starting with --, write --%s=VALUE", name, name)
+			}
+			i++
+			val = argv[i]
+		}
+		if err := f.set(o, val); err != nil {
+			return o, err
 		}
 	}
 	return o, nil
 }
 
+// checkFlags refuses a flag the command does not take.
+func checkFlags(o *options, cmd command) error {
+	for _, name := range o.seen {
+		if !isGlobalFlag(name) && !cmd.takesFlag(name) {
+			return usagef("flag --%s does not apply to %s; see alexa help %s", name, cmd.name(), cmd.name())
+		}
+	}
+	return nil
+}
+
+func isGlobalFlag(name string) bool {
+	for _, f := range globalFlags {
+		if f.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// readOnlyEnv reports whether ALEXA_READ_ONLY turns on read-only mode.
+func readOnlyEnv(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "false", "no":
+		return false
+	}
+	return true
+}
+
 // app holds what a command needs while running.
 type app struct {
 	opts    *options
+	cmd     command
 	secrets *secrets
 	stdin   io.Reader
 	stdout  io.Writer
 	stderr  io.Writer
 	getenv  func(string) string
 	client  *alexa.Client // nil for local commands
+	loader  *alexa.Loader // nil for local commands
 	ctx     context.Context
 }
 
@@ -143,14 +159,30 @@ func (a *app) info() io.Writer {
 	return a.stdout
 }
 
+// load returns the inventories in need, fetched concurrently and at most
+// once per run. need must be within the command's declared Needs.
+func (a *app) load(need alexa.Need) (*alexa.Home, error) {
+	if extra := need &^ a.cmd.Needs; extra != 0 {
+		panic(fmt.Sprintf("command %s loads inventory %b it does not declare", a.cmd.name(), extra))
+	}
+	if need == 0 {
+		return &alexa.Home{}, nil
+	}
+	return a.loader.Load(a.ctx, need)
+}
+
 // Run executes the command line argv and returns the process exit code.
-// getenv supplies ALEXA_DOMAIN, ALEXA_COOKIES_FILE and HOME (for the default
-// cookie file); stdin is read only by cookies import.
+// getenv supplies ALEXA_DOMAIN, ALEXA_COOKIES_FILE, ALEXA_READ_ONLY and HOME
+// (for the default cookie file); stdin is read only by cookies import.
+// SIGINT and SIGTERM cancel the requests in flight; the exit code is then
+// 130.
 //
 // Everything written to stdout and stderr passes through a redactor that
 // replaces the value of every cookie being sent (8 bytes or longer) with
 // "[redacted]".
 func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	sec := &secrets{}
 	rout := &redactWriter{out: stdout, secrets: sec}
 	rerr := &redactWriter{out: stderr, secrets: sec}
@@ -165,6 +197,10 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	if err != nil {
 		fmt.Fprintf(stderr, "alexa: %v\n", err)
 		return exitUsage
+	}
+	if opts.version && !opts.help {
+		a := &app{opts: opts, secrets: sec, stdout: stdout, stderr: stderr, getenv: getenv, ctx: ctx}
+		return report(stderr, runVersion(a, nil))
 	}
 	cmd, ok := findCommand(opts.args)
 	if opts.help || len(opts.args) == 0 || (opts.args[0] == "help") {
@@ -183,17 +219,24 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprintf(stderr, "alexa: unknown command %q\n\n%s", strings.Join(opts.args, " "), helpText(opts.args[:1]))
 		return exitUsage
 	}
-	args := opts.args[len(cmd.path):]
+	if err := checkFlags(opts, cmd); err != nil {
+		return report(stderr, err)
+	}
+	args := opts.args[len(cmd.Path):]
 	if err := cmd.checkArgs(args); err != nil {
-		fmt.Fprintf(stderr, "alexa: %v\nusage: alexa %s\n", err, cmd.usage)
+		fmt.Fprintf(stderr, "alexa: %v\nusage: alexa %s\n", err, cmd.usage())
 		return exitUsage
 	}
-
-	if cmd.local {
-		a := &app{opts: opts, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, ctx: context.Background()}
-		return report(stderr, cmd.run(a, args))
+	readOnly := opts.readOnly || readOnlyEnv(getenv("ALEXA_READ_ONLY"))
+	if readOnly && !cmd.ReadOnly {
+		return report(stderr, usagef("read-only mode (--read-only or ALEXA_READ_ONLY): refusing %s, which can change the account", cmd.name()))
 	}
-	client, err := newClient(opts, stderr, getenv)
+
+	if cmd.Local {
+		a := &app{opts: opts, cmd: cmd, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, ctx: ctx}
+		return report(stderr, cmd.Run(a, args))
+	}
+	client, err := newClient(opts, readOnly, stderr, getenv)
 	if err != nil {
 		return report(stderr, err)
 	}
@@ -206,8 +249,23 @@ func Run(argv []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return report(stderr, usagef("this command sends a POST or PUT to Alexa and needs a csrf cookie; sign in at https://alexa.%s in a browser and run alexa cookies import again with a request copied from that site",
 			client.Domain()))
 	}
-	a := &app{opts: opts, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, client: client, ctx: context.Background()}
-	return report(stderr, cmd.run(a, args))
+	if cmd.Confirm {
+		client.HoldWrites()
+	}
+	a := &app{opts: opts, cmd: cmd, secrets: sec, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv,
+		client: client, loader: alexa.NewLoader(client), ctx: ctx}
+	start := time.Now()
+	err = cmd.Run(a, args)
+	if opts.verbose {
+		fmt.Fprintf(stderr, "total wall=%dms requests=%d\n", time.Since(start).Milliseconds(), client.Requests())
+	}
+	var ie *alexa.InterruptedError
+	if errors.As(err, &ie) && ie.Write {
+		fmt.Fprintf(stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run alexa %s list to check\n",
+			ie.Method, ie.Path, cmd.Path[0])
+		return exitInterrupted
+	}
+	return report(stderr, err)
 }
 
 // earlySecrets collects every cookie value known from the command line and
@@ -271,16 +329,24 @@ func report(stderr io.Writer, err error) int {
 	if err == nil {
 		return exitOK
 	}
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(stderr, "alexa: interrupted")
+		return exitInterrupted
+	}
 	fmt.Fprintf(stderr, "alexa: %v\n", err)
-	var ue *usageError
-	if errors.As(err, &ue) {
+	var (
+		ue *usageError
+		re *alexa.ResolveError
+		ro *alexa.ReadOnlyError
+	)
+	if errors.As(err, &ue) || errors.As(err, &re) || errors.As(err, &ro) {
 		return exitUsage
 	}
 	return exitFail
 }
 
-func newClient(o *options, stderr io.Writer, getenv func(string) string) (*alexa.Client, error) {
-	cfg := alexa.Config{Domain: o.domain, BaseURL: o.baseURL, UserAgent: o.userAgent}
+func newClient(o *options, readOnly bool, stderr io.Writer, getenv func(string) string) (*alexa.Client, error) {
+	cfg := alexa.Config{Domain: o.domain, BaseURL: o.baseURL, UserAgent: o.userAgent, Timeout: o.timeout, ReadOnly: readOnly}
 	if cfg.Domain == "" {
 		cfg.Domain = getenv("ALEXA_DOMAIN")
 	}
