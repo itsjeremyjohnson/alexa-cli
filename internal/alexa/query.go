@@ -209,3 +209,43 @@ const mutationDeregisterEndpoint = `mutation deregisterEndpoint($endpointId: End
 const mutationDeleteAutomation = `mutation deleteAutomation($input: DeleteAutomationInput!) {
   deleteAutomation(input: $input) { automationId }
 }`
+
+// queryEndpointFeatures is alexapy's ENDPOINT_FEATURES_QUERY
+// (alexapy/smart_home_state.py), copied verbatim. It reads the current
+// state of up to EndpointStateBatch endpoints.
+const queryEndpointFeatures = `query getEndpointFeatures($endpointIds: [String]!) {
+  listEndpoints(listEndpointsInput: {
+    latencyTolerance: LOW, endpointIds: $endpointIds, includeHouseholdDevices: true
+  }) {
+    endpoints {
+      endpointId: id
+      features {
+        name
+        instance
+        properties {
+          __typename
+          ... on TemperatureSensor {
+            value { value scale }
+            timeOfSample
+            timeOfLastChange
+          }
+          ... on RangeValue { rangeValue { value } timeOfSample timeOfLastChange }
+          ... on DetectionState { detectionStateValue timeOfSample timeOfLastChange }
+          ... on Power { powerStateValue timeOfSample timeOfLastChange }
+          ... on Brightness { brightnessStateValue timeOfSample timeOfLastChange }
+          ... on ToggleState { toggleStateValue timeOfSample timeOfLastChange }
+          ... on ColorTemperature {
+            colorTemperatureInKelvinStateValue
+            timeOfSample
+            timeOfLastChange
+          }
+          ... on Color {
+            colorStateValue { hue saturation brightness }
+            timeOfSample
+            timeOfLastChange
+          }
+        }
+      }
+    }
+  }
+}`

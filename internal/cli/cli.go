@@ -70,6 +70,9 @@ type options struct {
 	group     string
 	name      string
 	offline   bool
+	notifType string  // notifications list --type
+	device    string  // notifications list --device
+	file      string  // batch -f
 	reason    *string // nil unless --reason was given
 	out       string  // cookies import: output file
 	help      bool
@@ -357,8 +360,12 @@ func (a *app) finish(res *result, err error) int {
 func (a *app) report(err error) int {
 	var ie *alexa.InterruptedError
 	if errors.As(err, &ie) && ie.Write {
-		fmt.Fprintf(a.stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run alexa %s list to check\n",
-			ie.Method, ie.Path, a.cmd.Path[0])
+		check := "alexa " + a.cmd.Path[0] + " list"
+		if a.cmd.Path[0] == "batch" {
+			check = "alexa devices list and alexa groups list"
+		}
+		fmt.Fprintf(a.stderr, "alexa: interrupted during %s %s; the change may or may not have reached Amazon; run %s to check\n",
+			ie.Method, ie.Path, check)
 		return exitInterrupted
 	}
 	var se *alexa.ErrSessionExpired

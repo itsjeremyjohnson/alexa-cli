@@ -298,6 +298,11 @@ func (c *Client) logf(format string, a ...any) {
 // body is JSON-encoded when non-nil. Only an idempotent request is retried,
 // and only a non-idempotent one is refused in read-only mode.
 func (c *Client) do(ctx context.Context, method, path string, body any, idempotent bool) ([]byte, error) {
+	return c.doAt(ctx, c.baseURL, method, path, body, idempotent)
+}
+
+// doAt is do against another base URL, such as the websiteApiUrl host.
+func (c *Client) doAt(ctx context.Context, base, method, path string, body any, idempotent bool) ([]byte, error) {
 	if !idempotent {
 		if c.readOnly {
 			return nil, &ReadOnlyError{Method: method, Path: path}
@@ -318,7 +323,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, idempote
 		attempts = maxAttempts
 	}
 	for n := 1; ; n++ {
-		respBody, err := c.attempt(ctx, method, path, payload, n, attempts)
+		respBody, err := c.attempt(ctx, base, method, path, payload, n, attempts)
 		if err == nil {
 			return respBody, nil
 		}
@@ -413,14 +418,19 @@ func (t *reqTrace) clientTrace() *httptrace.ClientTrace {
 }
 
 // attempt sends the request once, bounded by the client timeout.
-func (c *Client) attempt(ctx context.Context, method, path string, payload []byte, n, of int) ([]byte, error) {
+func (c *Client) attempt(ctx context.Context, base, method, path string, payload []byte, n, of int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	reqURL := base + path
+	if base != c.baseURL {
+		// Messages and the verbose line name the whole URL for another host.
+		path = reqURL
+	}
 	tr := &reqTrace{start: time.Now()}
 	if c.verbose != nil {
 		ctx = httptrace.WithClientTrace(ctx, tr.clientTrace())
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("building request: %w", err)
 	}
@@ -541,7 +551,10 @@ func (c *Client) GraphQL(ctx context.Context, operation, document string, variab
 		// A throttled query is retried like an HTTP 429; the HTTP-level
 		// retries in do() do not see it, because it arrives as HTTP 200.
 		if !query || !errors.As(err, &ge) || !ge.Throttled() || n >= maxAttempts {
-			return data, err
+			if err != nil {
+				return nil, err
+			}
+			return data, nil
 		}
 		wait := retryWait(n, err)
 		c.logf("  %s throttled; retrying in %dms\n", operation, wait.Milliseconds())
@@ -572,14 +585,26 @@ func (c *Client) graphQLOnce(ctx context.Context, operation, document string, va
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("graphql %s: response is not JSON: %w", operation, err)
 	}
-	if len(resp.Errors) > 0 || len(resp.Data) == 0 || string(resp.Data) == "null" {
+	noData := len(resp.Data) == 0 || string(resp.Data) == "null"
+	if len(resp.Errors) > 0 || noData {
 		ge := &GraphQLError{Operation: operation}
 		for _, e := range resp.Errors {
 			ge.Messages = append(ge.Messages, e.Message)
 		}
-		return nil, ge
+		if noData {
+			return nil, ge
+		}
+		// Partial data comes back with the error, for queryPartial.
+		return resp.Data, ge
 	}
 	return resp.Data, nil
+}
+
+// queryPartial sends a query document once, without the throttle retry,
+// and returns whatever data Amazon sent along with any *GraphQLError, so a
+// caller can keep the rows of a partly failed batch.
+func (c *Client) queryPartial(ctx context.Context, operation, document string, variables any) (json.RawMessage, error) {
+	return c.graphQLOnce(ctx, operation, document, variables, true)
 }
 
 // mutate runs a mutation and requires the string at resultPath (inside

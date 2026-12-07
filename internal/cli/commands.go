@@ -110,6 +110,15 @@ var (
 	flagName = valueFlag("name", "TEXT", "only devices whose name contains TEXT (any case)",
 		func(o *options, v string) error { o.name = v; return nil })
 	flagOffline = boolFlag("offline", "with --alexa, only devices that are offline", func(o *options) { o.offline = true })
+	// flagOfflineStatus sets the same option as flagOffline, with help for
+	// devices status.
+	flagOfflineStatus = boolFlag("offline", "only devices that are offline", func(o *options) { o.offline = true })
+	flagType          = valueFlag("type", "TYPE", "only alarm (including music alarms), reminder or timer",
+		func(o *options, v string) error { o.notifType = v; return nil })
+	flagFile = flagSpec{Name: "file", Short: "f", Value: "FILE", Help: "read the commands from FILE; - or no -f reads standard input",
+		set: func(o *options, v string) error { o.file = v; return nil }}
+	flagDevice = valueFlag("device", "DEVICE", "only items on this Echo (serial or name)",
+		func(o *options, v string) error { o.device = v; return nil })
 )
 
 // command is one entry in the command table.
@@ -148,6 +157,9 @@ type command struct {
 	// Hidden commands are left out of help.
 	Hidden bool
 	Run    func(a *app, args []string) (*result, error)
+	// Plan, when set, splits a write into planning and applying. Run is
+	// derived from it, and alexa batch accepts the command.
+	Plan func(a *app, args []string) (*step, error)
 }
 
 func always(*options) bool { return true }
@@ -278,12 +290,21 @@ func init() {
 			Flags:    []flagSpec{flagAlexa, flagAll, flagCategory, flagGroup, flagName, flagOffline, flagRaw},
 			Needs:    alexa.NeedEndpoints | alexa.NeedAlexaDevices | alexa.NeedGroups,
 			GETOnly:  getOnlyWithAlexa, ReadOnly: true, Run: runDevicesList},
+		{Path: []string{"devices", "status"}, Summary: "Show each Echo's online state, volume, mute and Do Not Disturb in one table.",
+			Long: "Sends three GETs at once: the Alexa device list (/api/devices-v2/device), the speaker volumes " +
+				"(/api/devices/deviceType/dsn/audio/v1/allDeviceVolumes) and Do Not Disturb (/api/dnd/device-status-list), " +
+				"and joins them on serial number. VOLUME, MUTED and DND are experimental: Amazon does not document those two " +
+				"lists. When either fails, its cells show - and a warning names the error; the command still exits 0. " +
+				"Needs no csrf cookie.",
+			Examples: []string{"alexa devices status", "alexa devices status --offline", "alexa devices status -o json"},
+			Flags:    []flagSpec{flagOfflineStatus, flagName},
+			Needs:    alexa.NeedAlexaDevices, GETOnly: always, ReadOnly: true, Run: runDevicesStatus},
 		{Path: []string{"devices", "rename"}, Args: "<device> <new-name>", Min: 2, Max: 2,
 			Summary: "Rename a device. Alexa devices use the REST call; other endpoints use SetEndpointFriendlyName (experimental).",
 			Long: "A device with an Alexa-device half (an Echo or Fire TV) is renamed with PUT /api/devices-v2/device/<serial>, " +
 				"the call the Alexa app makes. Any other endpoint is renamed with SetEndpointFriendlyName, whose input shape " +
 				"has not been confirmed against a live account.",
-			Needs: alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Run: runDevicesRename,
+			Needs: alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Plan: planDevicesRename,
 			Examples: []string{`alexa devices rename "Kitchen Echo" "Kitchen"`, `alexa devices rename lamp "Floor Lamp" --dry-run`}},
 		{Path: []string{"devices", "forget"}, Args: "<endpoint>", Min: 1, Max: 1,
 			Summary: "Forget an endpoint; --allow-dms is needed for Echo and Fire TV devices.",
@@ -308,22 +329,22 @@ func init() {
 		{Path: []string{"groups", "create"}, Args: "<name> [<member>...]", Min: 1, Max: -1,
 			Summary: "Create a group, optionally with members.",
 			Long:    "Members are device ids or names, matched as described in alexa help names.",
-			Needs:   alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Run: runGroupsCreate,
+			Needs:   alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Plan: planGroupsCreate,
 			Examples: []string{`alexa groups create "Living Room" lamp "tv"`}},
 		{Path: []string{"groups", "rename"}, Args: "<group> <new-name>", Min: 2, Max: 2,
 			Summary: "Rename a group.", Long: "The group is an id or a name, matched as described in alexa help names.",
 			Examples: []string{`alexa groups rename Den "Family Room"`},
-			Needs:    alexa.NeedGroups, Writes: true, Flags: []flagSpec{flagRaw}, Run: runGroupsRename},
+			Needs:    alexa.NeedGroups, Writes: true, Flags: []flagSpec{flagRaw}, Plan: planGroupsRename},
 		{Path: []string{"groups", "add"}, Args: "<group> <member>...", Min: 2, Max: -1,
 			Summary: "Add devices to a group.",
 			Long:    "Prints the member change as + added and = kept lines before sending it.",
-			Needs:   alexa.NeedGroups | alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Run: runGroupsAdd,
+			Needs:   alexa.NeedGroups | alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Plan: planGroupsAdd,
 			Examples: []string{`alexa groups add "Living Room" "Floor Lamp"`, `alexa groups add Kitchen lamp --dry-run`}},
 		{Path: []string{"groups", "remove"}, Args: "<group> <member>...", Min: 2, Max: -1,
 			Summary:  "Remove devices from a group.",
 			Long:     "Prints the member change as - removed and = kept lines before sending it.",
 			Examples: []string{`alexa groups remove Kitchen "Floor Lamp"`},
-			Needs:    alexa.NeedGroups | alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Run: runGroupsRemove},
+			Needs:    alexa.NeedGroups | alexa.NeedDevices, Writes: true, Flags: []flagSpec{flagRaw}, Plan: planGroupsRemove},
 		{Path: []string{"groups", "replace"}, Args: "<group> [<member>...]", Min: 1, Max: -1,
 			Summary: "Set a group's members exactly; no members empties it.",
 			Long: "The group and every member must be an exact id or exact name, because one wrong member removes every " +
@@ -337,6 +358,26 @@ func init() {
 				"terminal, and otherwise prints what it would do and exits 3.",
 			Examples: []string{`alexa groups delete "Old Room" --dry-run`},
 			Needs:    alexa.NeedGroups, Writes: true, Confirm: true, Flags: []flagSpec{flagRaw}, Run: runGroupsDelete},
+		{Path: []string{"state"}, Args: "[<device|group>...]", Min: 0, Max: -1,
+			Summary: "Read power, brightness, color, temperature, contact and motion state (experimental).",
+			Long: "Sends the getEndpointFeatures query the Alexa app uses, 20 endpoints per request, and prints what each " +
+				"endpoint reports with the age of the newest sample. An argument that is exactly a group's name or id " +
+				"reads every member of the group; any other argument is a device, or a group when no device matches. " +
+				"With no argument it reads every endpoint except scene and activity triggers, which takes one request " +
+				"per 20 endpoints. If Amazon throttles a request, the command prints what it read and exits 1. " +
+				"Experimental: the query comes from alexapy, not from Amazon documentation. It is a query, so it runs " +
+				"under --read-only, but it is a POST and needs a csrf cookie.",
+			Examples: []string{"alexa state", "alexa state --category TEMPERATURE_SENSOR -o json", `alexa state Kitchen "Floor Lamp"`},
+			Flags:    []flagSpec{flagCategory, flagRaw},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, ReadOnly: true, Run: runState},
+		{Path: []string{"notifications", "list"}, Summary: "List alarms, reminders and timers on every Echo (experimental).",
+			Long: "Sends GET /api/notifications to the regional API host that alexa endpoints prints, as the Alexa app does, " +
+				"and shows each item's device by name. TIME is the next time an item goes off; alarms and reminders " +
+				"without a zone show the device's local time. This tool cannot create or change alarms: Amazon's alarm " +
+				"API needs an OAuth token that browser cookies do not provide. Needs no csrf cookie.",
+			Examples: []string{"alexa notifications list", "alexa notifications list --type alarm", `alexa notifications list --device "Guest Echo" -o json`},
+			Flags:    []flagSpec{flagType, flagDevice, flagRaw},
+			Needs:    alexa.NeedAlexaDevices, GETOnly: always, ReadOnly: true, Run: runNotificationsList},
 		{Path: []string{"routines", "list"}, Summary: "List routines with status and trigger.",
 			Long:     "One request returns at most 1,000 routines; the command warns when it gets a full page.",
 			Examples: []string{"alexa routines list", "alexa routines list --json"},
@@ -347,6 +388,10 @@ func init() {
 				"the id on a terminal, and otherwise prints what it would do and exits 3.",
 			Examples: []string{"alexa routines delete amzn1.alexa.automation.example --dry-run"},
 			Writes:   true, Confirm: true, Flags: []flagSpec{flagRaw}, Run: runRoutinesDelete},
+		{Path: []string{"batch"}, Summary: "Run many renames and group changes from a file, planning every line before changing anything.",
+			Examples: []string{"alexa batch -f renames.txt --dry-run", "alexa batch -f renames.txt", "printf 'groups add Kitchen lamp\\n' | alexa batch"},
+			Flags:    []flagSpec{flagFile},
+			Needs:    alexa.NeedDevices | alexa.NeedGroups, Writes: true, Run: runBatch},
 		{Path: []string{"cookies", "import"}, Summary: "Save the cookies from a request copied as cURL (read from stdin).",
 			Long:  cookiesHelp,
 			Flags: []flagSpec{flagOut}, Local: true, Run: runCookiesImport,
@@ -367,6 +412,19 @@ func init() {
 			Examples: []string{"alexa version", "alexa version --json"},
 			Local:    true, ReadOnly: true, Run: runVersion},
 	}
+	for i := range commands {
+		if c := &commands[i]; c.Plan != nil {
+			c.Run = planned(c.Plan)
+		}
+	}
+	if c, ok := findCommand([]string{"batch"}); ok {
+		// The list of commands a batch takes comes from the table.
+		i := 0
+		for commands[i].name() != c.name() {
+			i++
+		}
+		commands[i].Long = fmt.Sprintf(batchHelp, strings.Join(batchCommands(), ", "))
+	}
 	for _, f := range globalFlags {
 		flagsByName[f.Name] = f
 		if f.Short != "" {
@@ -376,6 +434,9 @@ func init() {
 	for _, c := range commands {
 		for _, f := range c.flags() {
 			flagsByName[f.Name] = f
+			if f.Short != "" {
+				shortFlags[f.Short] = f.Name
+			}
 		}
 	}
 }

@@ -7,7 +7,11 @@ It is unofficial. Amazon does not document this API, so a change on their side c
 ## What it does
 
 - List smart-home endpoints, or Echo and Fire TV devices with `--alexa`, filtered by category, group, name or online state.
+- Show each Echo's online state, volume, mute and Do Not Disturb in one table with `alexa devices status`.
+- Read the current power, brightness, color, temperature, contact and motion state of smart-home devices with `alexa state` (experimental).
+- List alarms, reminders and timers with `alexa notifications list` (experimental).
 - Rename, forget or deregister devices, and start device discovery.
+- Run many renames and group changes from a file with `alexa batch`, which plans every line before it changes anything.
 - List, create, rename and delete groups (rooms), and add, remove or replace their members.
 - List routines with their status and trigger phrases, and delete a routine. One request returns at most 1,000 routines; the tool warns when it gets a full page.
 - Print a table, or a documented JSON schema, JSON lines, TSV or bare ids with `-o`. `--raw` prints Amazon's response unchanged.
@@ -70,6 +74,10 @@ alexa groups add "Living Room" "Floor Lamp" --dry-run
 alexa devices rename "Kitchen Echo" "Kitchen"
 alexa routines list --json
 alexa devices list --group Kitchen -o ids
+alexa devices status
+alexa state --category TEMPERATURE_SENSOR
+alexa notifications list --type alarm
+alexa batch -f renames.txt --dry-run
 ```
 
 Run `alexa --help` for every command, `alexa <group> --help` such as `alexa groups --help` for one group, or `alexa <command> --help` such as `alexa devices forget --help` for one command's flags and examples. `alexa help <command>` works too. Three help topics hold the rules that apply everywhere: `alexa help names`, `alexa help auth` and `alexa help exit-codes`.
@@ -91,6 +99,13 @@ Tables put NAME first and show the last 8 characters of each id. Any command tha
 | `--all` | `devices list` | Include scene and activity trigger endpoints. |
 
 `devices list --alexa` shows NAME, FAMILY, ONLINE and the short serial.
+
+| Flag | Command | Meaning |
+| --- | --- | --- |
+| `--name TEXT`, `--offline` | `devices status` | Only Echos whose name contains TEXT, or that are offline. |
+| `--category NAME` | `state` | Only endpoints with this display category. |
+| `--type TYPE` | `notifications list` | Only `alarm` (including music alarms), `reminder` or `timer`. |
+| `--device DEVICE` | `notifications list` | Only items on this Echo, by serial or name. |
 
 On a terminal, the last column is cut with `…` to fit `$COLUMNS` (100 when unset), and true, false, ENABLED and DISABLED cells are green or red. Set `NO_COLOR` to turn the colors off. Piped output is never cut or colored.
 
@@ -116,6 +131,10 @@ A list prints `{"schema": 1, "<kind>": [...]}`. Fields that are not known are `n
 | `devices` | `{"id", "name", "kind", "categories", "enabled", "online", "reachability", "serial", "family", "groups"}`. `kind` is `endpoint` for `devices list` and `alexa` for `devices list --alexa`. Endpoints have no `online` or `family`; Alexa devices have no `categories`, `enabled`, `reachability` or `groups`. |
 | `groups` | `{"id", "name", "members": [{"id", "name"}]}` |
 | `routines` | `{"id", "name", "status", "triggers"}` |
+| `statuses` | `{"id", "name", "family", "online", "volume", "muted", "dnd"}` from `devices status`. `id` is the serial number. |
+| `states` | `{"id", "name", "power", "brightness", "color", "kelvin", "temperature", "detection", "range", "toggle", "sampled_at"}` from `state`. `color` is `{"hue", "saturation", "brightness"}`, `temperature` is `{"value", "scale"}`, and `detection`, `range` and `toggle` map an instance such as `motion` to its value. `sampled_at` is the newest sample time. |
+| `notifications` | `{"id", "type", "status", "time", "label", "device": {"id", "name"}, "recurrence"}`. `time` is RFC 3339 with a zone, or without one for an alarm or reminder Amazon gives in the device's local time. |
+| `results` | `{"line", "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`, one per line of `alexa batch`. |
 
 A write command prints `{"schema": 1, "action", "target": {"id", "name"}, "members", "ok", "dry_run"}`. `target` is what the command resolved, so a script can check which id changed. `members` appears for group commands that take members, and `dry_run` only for a dry run, whose `ok` is false. `auth status` prints `{"schema": 1, "ok", "profile", "domain", "cookie_file", "cookie_count", "csrf", "imported_at", "earliest_expiry", "read", "write_auth"}`, and `endpoints` prints `{"schema": 1, "website_api_url"}`.
 
@@ -194,6 +213,7 @@ These flags belong to one command. Passing one to another command is a usage err
 | `--alexa` | `devices list` | List Echo, Fire TV and other Alexa devices instead of smart-home endpoints. |
 | `--all`, `--category`, `--group`, `--name`, `--offline` | `devices list` | Filters; see [Tables and filters](#tables-and-filters). |
 | `--raw` | every command that contacts Amazon except `auth status` | Print Amazon's response body unchanged. |
+| `-f FILE`, `--file FILE` | `batch` | Read the commands from FILE; `-` or no `-f` reads standard input. |
 | `--allow-dms` | `devices forget` | Allow forgetting a DMS-backed device (Echo, Fire TV). |
 | `--reason TEXT` | `devices deregister` | Send a deregistration reason. |
 | `--dry-run` | every command that can change the account | Print what would change and exit 0 without changing anything. |
@@ -206,7 +226,30 @@ A flag that takes a value never takes a following `--flag` as that value. `--rea
 
 ### Read-only mode
 
-`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `groups list`, `routines list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
+`--read-only`, or `ALEXA_READ_ONLY` set to `1` or `true`, refuses with exit 2, before any request, every command except `endpoints`, `auth status`, `session check`, `devices list`, `devices status`, `state`, `notifications list`, `groups list`, `routines list`, `cache clear`, `completion`, `version` and any command run with `--dry-run`. The HTTP client is read-only too: it refuses any REST call other than GET and any GraphQL document other than a query before sending it. Use it for scripts and agents that must never change the account.
+
+### Device status, state and notifications
+
+These three commands only read. Amazon documents none of the endpoints they use, so treat their output as best effort.
+
+`alexa devices status` sends three GETs at once: the Alexa device list (`/api/devices-v2/device`), the speaker volumes (`/api/devices/deviceType/dsn/audio/v1/allDeviceVolumes`) and Do Not Disturb (`/api/dnd/device-status-list`). It joins them on serial number and prints NAME, FAMILY, ONLINE, VOLUME, MUTED and DND. The VOLUME, MUTED and DND columns are experimental. If the volume or DND list fails, its cells show `-`, a warning names the error, and the command still exits 0. Offline devices are missing from the volume list, so their VOLUME and MUTED show `-`. Checked live on 2026-12-07: both lists answered HTTP 200 in about 200 ms.
+
+`alexa state` (experimental) sends alexapy's `getEndpointFeatures` GraphQL query, 20 endpoints per request, and prints power, brightness, color, color temperature, temperature and contact or motion detection, with the age of the newest sample. Arguments are devices or groups; with none it reads every endpoint except scene and activity triggers. The query is a POST, so it needs a csrf cookie, but it changes nothing and runs under `--read-only`. If Amazon throttles a request, the command prints what it read so far and exits 1. Checked live on 2026-12-07: 51 endpoints in 3 requests in about 0.75 s with the endpoint list from the cache. Some sensors report a temperature of `null`, which shows as `-`.
+
+`alexa notifications list` (experimental) sends `GET /api/notifications` to the regional host that `alexa endpoints` prints, as the Alexa app does, and shows each item's Echo by name. It sends the cookies only to an https host under the Amazon domain. It cannot create or change alarms or reminders: Amazon's API for that needs an OAuth token that browser cookies do not provide. Checked live on 2026-12-07: HTTP 200 from the regional host.
+
+### Batch
+
+`alexa batch -f FILE` reads one command per line, written as you would type it after `alexa`, with the same quoting. It takes `devices rename`, `groups create`, `groups rename`, `groups add` and `groups remove`. Blank lines and lines starting with `#` are skipped, and lines take no flags.
+
+```text
+# renames.txt
+devices rename "Kitchen Echo" Kitchen
+groups create Office "Desk Lamp"
+groups add "Living Room" "Floor Lamp"
+```
+
+The batch loads the device and group lists once, resolves every line, and prints the whole plan before it sends anything. A name that matches nothing on any line stops the batch with no change sent. Every line is resolved against the lists as they were before the batch, so a line cannot name a group created, or a device renamed, earlier in the same batch. The changes then go one at a time, and the first failure stops the batch with exit 1 and a message naming the lines that were applied and the lines that were not sent. `--dry-run` prints the plan and sends nothing. Amazon throttles at about 50 requests a minute, so split a longer batch. A plan of 10 renames resolved in about 0.45 s with the lists fetched, and with no request from the cache.
 
 ### Speed and reliability
 
@@ -220,7 +263,7 @@ Ctrl-C stops the command with exit code 130. If a write was in flight, the tool 
 
 ### csrf cookie
 
-Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `auth status`, `routines list` and `devices list --alexa` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
+Amazon requires a csrf token on every POST and PUT. GraphQL queries are POSTs, so most commands need a `csrf` cookie, including `devices list` and `groups list`. Only `endpoints`, `auth status`, `routines list`, `devices list --alexa`, `devices status` and `notifications list` work without it. `cookies import` takes the token from a `csrf` cookie or a `csrf` request header, and warns when neither is present.
 
 ### Session status
 

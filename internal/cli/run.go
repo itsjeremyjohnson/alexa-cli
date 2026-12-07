@@ -513,7 +513,47 @@ func removeEndpoint(key string) func(*alexa.Home) {
 	}
 }
 
-func runDevicesRename(a *app, args []string) (*result, error) {
+// step is one planned write: what was resolved, the lines that describe
+// it, and the call that makes it. Planning sends no write, so a batch can
+// plan every line before changing anything.
+type step struct {
+	target  refJSON
+	members []refJSON
+	// lines are printed before the change, such as the target and the
+	// member diff.
+	lines []string
+	// action completes "Would <action>." and the confirmation prompt.
+	action string
+	// confirm is the text a destructive command asks the user to type.
+	confirm string
+	// apply sends the change, updates the held and cached lists, and
+	// returns Amazon's data for --raw and the success message.
+	apply func() (raw []byte, msg string, err error)
+}
+
+// planned turns a planner into a command's Run: plan, print the plan,
+// confirm, apply.
+func planned(plan func(a *app, args []string) (*step, error)) func(a *app, args []string) (*result, error) {
+	return func(a *app, args []string) (*result, error) {
+		s, err := plan(a, args)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range s.lines {
+			fmt.Fprintln(a.info(), l)
+		}
+		if ok, err := a.proceed(s.action, s.confirm); !ok {
+			return a.dry(s.target, s.members, err)
+		}
+		raw, msg, err := s.apply()
+		if err != nil {
+			return nil, err
+		}
+		return a.written(s.target, s.members, raw, true, msg), nil
+	}
+}
+
+func planDevicesRename(a *app, args []string) (*step, error) {
 	arg, newName := args[0], args[1]
 	// Both lists are always loaded, even for an id-shaped argument: an
 	// Alexa device's serial number can look like a UUID.
@@ -529,48 +569,55 @@ func runDevicesRename(a *app, args []string) (*result, error) {
 	// A device with an Alexa-device half is renamed with the REST call the
 	// app uses; a plain endpoint with SetEndpointFriendlyName.
 	if al := d.Alexa; al != nil {
-		fmt.Fprintf(a.info(), "Renaming Alexa device %q (%s) to %q with PUT /api/devices-v2/device/%s%s\n",
-			al.AccountName, al.SerialNumber, newName, al.SerialNumber, cacheAge(h))
-		if ok, err := a.proceed(fmt.Sprintf("rename Alexa device %q to %q", al.AccountName, newName), ""); !ok {
-			return a.dry(target, nil, err)
-		}
-		body, err := a.client.RenameAlexaDevice(a.ctx, *al, newName)
-		if err != nil {
-			return nil, err
-		}
-		serial := al.SerialNumber
-		a.loader.Update(alexa.NeedAlexaDevices, func(h *alexa.Home) {
-			out := append([]alexa.AlexaDevice(nil), h.AlexaDevices...)
-			for i := range out {
-				if out[i].SerialNumber == serial {
-					out[i].AccountName = newName
+		return &step{target: target,
+			lines: []string{fmt.Sprintf("Renaming Alexa device %q (%s) to %q with PUT /api/devices-v2/device/%s%s",
+				al.AccountName, al.SerialNumber, newName, al.SerialNumber, cacheAge(h))},
+			action: fmt.Sprintf("rename Alexa device %q to %q", al.AccountName, newName),
+			apply: func() ([]byte, string, error) {
+				body, err := a.client.RenameAlexaDevice(a.ctx, *al, newName)
+				if err != nil {
+					return nil, "", err
 				}
-			}
-			h.AlexaDevices = out
-		})
-		// Amazon may rename the linked endpoint too; fetch it next time.
-		a.loader.Invalidate(alexa.NeedEndpoints)
-		return a.written(target, nil, body, true, "Renamed."), nil
-	}
-	fmt.Fprintf(a.info(), "Renaming endpoint %s to %q with SetEndpointFriendlyName (experimental)%s\n", endpointLabel(d), newName, cacheAge(h))
-	if ok, err := a.proceed(fmt.Sprintf("rename endpoint %s to %q", endpointLabel(d), newName), ""); !ok {
-		return a.dry(target, nil, err)
-	}
-	data, err := a.client.SetEndpointFriendlyName(a.ctx, d.Endpoint.Key(), newName)
-	if err != nil {
-		return nil, err
+				renameAlexaDevice(a, al.SerialNumber, newName)
+				return body, "Renamed.", nil
+			}}, nil
 	}
 	key := d.Endpoint.Key()
-	a.loader.Update(alexa.NeedEndpoints, func(h *alexa.Home) {
-		out := append([]alexa.Endpoint(nil), h.Endpoints...)
+	return &step{target: target,
+		lines:  []string{fmt.Sprintf("Renaming endpoint %s to %q with SetEndpointFriendlyName (experimental)%s", endpointLabel(d), newName, cacheAge(h))},
+		action: fmt.Sprintf("rename endpoint %s to %q", endpointLabel(d), newName),
+		apply: func() ([]byte, string, error) {
+			data, err := a.client.SetEndpointFriendlyName(a.ctx, key, newName)
+			if err != nil {
+				return nil, "", err
+			}
+			a.loader.Update(alexa.NeedEndpoints, func(h *alexa.Home) {
+				out := append([]alexa.Endpoint(nil), h.Endpoints...)
+				for i := range out {
+					if out[i].Key() == key {
+						out[i].Name = newName
+					}
+				}
+				h.Endpoints = out
+			})
+			return data, "Renamed.", nil
+		}}, nil
+}
+
+// renameAlexaDevice records a successful Alexa-device rename in the held
+// and cached lists.
+func renameAlexaDevice(a *app, serial, newName string) {
+	a.loader.Update(alexa.NeedAlexaDevices, func(h *alexa.Home) {
+		out := append([]alexa.AlexaDevice(nil), h.AlexaDevices...)
 		for i := range out {
-			if out[i].Key() == key {
-				out[i].Name = newName
+			if out[i].SerialNumber == serial {
+				out[i].AccountName = newName
 			}
 		}
-		h.Endpoints = out
+		h.AlexaDevices = out
 	})
-	return a.written(target, nil, data, true, "Renamed."), nil
+	// Amazon may rename the linked endpoint too; fetch it next time.
+	a.loader.Invalidate(alexa.NeedEndpoints)
 }
 
 func runDevicesForget(a *app, args []string) (*result, error) {
@@ -721,33 +768,34 @@ func (a *app) groupTarget(group *string, members []string, mode alexa.Mode) (gro
 	return t, err
 }
 
-func runGroupsCreate(a *app, args []string) (*result, error) {
+func planGroupsCreate(a *app, args []string) (*step, error) {
 	t, err := a.groupTarget(nil, args[1:], alexa.MatchSubstring)
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(a.info(), "Creating group %q%s\n", args[0], cacheAge(t.home))
+	s := &step{target: refJSON{Name: args[0]}, members: t.members,
+		lines:  []string{fmt.Sprintf("Creating group %q%s", args[0], cacheAge(t.home))},
+		action: fmt.Sprintf("create group %q with %d member(s)", args[0], len(t.members))}
 	for _, l := range t.labels {
-		fmt.Fprintf(a.info(), "Member: %s\n", l)
+		s.lines = append(s.lines, "Member: "+l)
 	}
-	target := refJSON{Name: args[0]}
-	if ok, err := a.proceed(fmt.Sprintf("create group %q with %d member(s)", args[0], len(t.members)), ""); !ok {
-		return a.dry(target, t.members, err)
+	s.apply = func() ([]byte, string, error) {
+		ids := memberIDs(t.members)
+		data, err := a.client.CreateGroup(a.ctx, args[0], ids)
+		if err != nil {
+			return nil, "", err
+		}
+		s.target.ID = alexa.CreatedGroupID(data)
+		names := make([]string, len(t.members))
+		for i, m := range t.members {
+			names[i] = m.Name
+		}
+		a.loader.Update(alexa.NeedGroups, func(h *alexa.Home) {
+			h.Groups = append(append([]alexa.Group(nil), h.Groups...), alexa.Group{ID: s.target.ID, Name: args[0], Members: ids, MemberNames: names})
+		})
+		return data, fmt.Sprintf("Created group %s.", s.target.ID), nil
 	}
-	ids := memberIDs(t.members)
-	data, err := a.client.CreateGroup(a.ctx, args[0], ids)
-	if err != nil {
-		return nil, err
-	}
-	target.ID = alexa.CreatedGroupID(data)
-	names := make([]string, len(t.members))
-	for i, m := range t.members {
-		names[i] = m.Name
-	}
-	a.loader.Update(alexa.NeedGroups, func(h *alexa.Home) {
-		h.Groups = append(append([]alexa.Group(nil), h.Groups...), alexa.Group{ID: target.ID, Name: args[0], Members: ids, MemberNames: names})
-	})
-	return a.written(target, t.members, data, true, fmt.Sprintf("Created group %s.", target.ID)), nil
+	return s, nil
 }
 
 func memberIDs(ms []refJSON) []string {
@@ -771,30 +819,31 @@ func (a *app) patchGroup(id string, f func(g *alexa.Group)) {
 	})
 }
 
-func runGroupsRename(a *app, args []string) (*result, error) {
+func planGroupsRename(a *app, args []string) (*step, error) {
 	t, err := a.groupTarget(&args[0], nil, alexa.MatchSubstring)
 	if err != nil {
 		return nil, err
 	}
 	g := t.group
-	fmt.Fprintf(a.info(), "Renaming group %s to %q%s\n", groupLabel(g), args[1], cacheAge(t.home))
-	target := refJSON{ID: g.ID, Name: g.Name}
-	if ok, err := a.proceed(fmt.Sprintf("rename group %s to %q", groupLabel(g), args[1]), ""); !ok {
-		return a.dry(target, nil, err)
-	}
-	data, err := a.client.RenameGroup(a.ctx, g.ID, args[1])
-	if err != nil {
-		return nil, err
-	}
-	a.patchGroup(g.ID, func(g *alexa.Group) { g.Name = args[1] })
-	return a.written(target, nil, data, true, "Renamed."), nil
+	return &step{target: refJSON{ID: g.ID, Name: g.Name},
+		lines:  []string{fmt.Sprintf("Renaming group %s to %q%s", groupLabel(g), args[1], cacheAge(t.home))},
+		action: fmt.Sprintf("rename group %s to %q", groupLabel(g), args[1]),
+		apply: func() ([]byte, string, error) {
+			data, err := a.client.RenameGroup(a.ctx, g.ID, args[1])
+			if err != nil {
+				return nil, "", err
+			}
+			a.patchGroup(g.ID, func(g *alexa.Group) { g.Name = args[1] })
+			return data, "Renamed.", nil
+		}}, nil
 }
 
 // memberDiff prints how a group's members change: "+" for added, "-" for
 // removed and "=" for kept, current members first. When the current
 // members are not known (the group was given by id and not listed), only
 // the given members are printed.
-func (a *app) memberDiff(t groupTarget, op string) {
+func memberDiff(t groupTarget, op string) []string {
+	var lines []string
 	given := map[string]bool{}
 	for _, m := range t.members {
 		given[m.ID] = true
@@ -807,7 +856,7 @@ func (a *app) memberDiff(t groupTarget, op string) {
 			if given[id] && op == "remove" || !given[id] && op == "replace" {
 				mark = "-"
 			}
-			fmt.Fprintf(a.info(), "%s %s\n", mark, memberLabel(id, t.group.MemberNames[i]))
+			lines = append(lines, mark+" "+memberLabel(id, t.group.MemberNames[i]))
 		}
 	}
 	for i, m := range t.members {
@@ -818,38 +867,40 @@ func (a *app) memberDiff(t groupTarget, op string) {
 		if op == "remove" {
 			mark = "-"
 			if t.known {
-				fmt.Fprintf(a.info(), "  %s is not a member\n", t.labels[i])
+				lines = append(lines, "  "+t.labels[i]+" is not a member")
 				continue
 			}
 		}
-		fmt.Fprintf(a.info(), "%s %s\n", mark, t.labels[i])
+		lines = append(lines, mark+" "+t.labels[i])
 	}
+	return lines
 }
 
 // groupMembers resolves the group and members of add, remove and replace
-// and prints the group and the member diff.
-func (a *app) groupMembers(op string, args []string, mode alexa.Mode) (groupTarget, error) {
+// and returns the group line and the member diff.
+func (a *app) groupMembers(op string, args []string, mode alexa.Mode) (groupTarget, []string, error) {
 	t, err := a.groupTarget(&args[0], args[1:], mode)
 	if err != nil {
-		return t, err
+		return t, nil, err
 	}
-	fmt.Fprintf(a.info(), "Group: %s%s\n", groupLabel(t.group), cacheAge(t.home))
-	a.memberDiff(t, op)
-	return t, nil
+	lines := append([]string{fmt.Sprintf("Group: %s%s", groupLabel(t.group), cacheAge(t.home))}, memberDiff(t, op)...)
+	return t, lines, nil
 }
 
-func runGroupsAdd(a *app, args []string) (*result, error) {
-	t, err := a.groupMembers("add", args, alexa.MatchSubstring)
+func planGroupsAdd(a *app, args []string) (*step, error) {
+	t, lines, err := a.groupMembers("add", args, alexa.MatchSubstring)
 	if err != nil {
 		return nil, err
 	}
-	target := refJSON{ID: t.group.ID, Name: t.group.Name}
-	if ok, err := a.proceed(fmt.Sprintf("add %d device(s) to group %s", len(t.members), groupLabel(t.group)), ""); !ok {
-		return a.dry(target, t.members, err)
-	}
+	return &step{target: refJSON{ID: t.group.ID, Name: t.group.Name}, members: t.members, lines: lines,
+		action: fmt.Sprintf("add %d device(s) to group %s", len(t.members), groupLabel(t.group)),
+		apply:  func() ([]byte, string, error) { return a.addToGroup(t) }}, nil
+}
+
+func (a *app) addToGroup(t groupTarget) ([]byte, string, error) {
 	data, err := a.client.AddToGroup(a.ctx, t.group.ID, memberIDs(t.members))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	a.patchGroup(t.group.ID, func(g *alexa.Group) {
 		have := map[string]bool{}
@@ -864,21 +915,23 @@ func runGroupsAdd(a *app, args []string) (*result, error) {
 		}
 		g.Members, g.MemberNames = ids, names
 	})
-	return a.written(target, t.members, data, true, fmt.Sprintf("Added %d device(s).", len(t.members))), nil
+	return data, fmt.Sprintf("Added %d device(s).", len(t.members)), nil
 }
 
-func runGroupsRemove(a *app, args []string) (*result, error) {
-	t, err := a.groupMembers("remove", args, alexa.MatchSubstring)
+func planGroupsRemove(a *app, args []string) (*step, error) {
+	t, lines, err := a.groupMembers("remove", args, alexa.MatchSubstring)
 	if err != nil {
 		return nil, err
 	}
-	target := refJSON{ID: t.group.ID, Name: t.group.Name}
-	if ok, err := a.proceed(fmt.Sprintf("remove %d device(s) from group %s", len(t.members), groupLabel(t.group)), ""); !ok {
-		return a.dry(target, t.members, err)
-	}
+	return &step{target: refJSON{ID: t.group.ID, Name: t.group.Name}, members: t.members, lines: lines,
+		action: fmt.Sprintf("remove %d device(s) from group %s", len(t.members), groupLabel(t.group)),
+		apply:  func() ([]byte, string, error) { return a.removeFromGroup(t) }}, nil
+}
+
+func (a *app) removeFromGroup(t groupTarget) ([]byte, string, error) {
 	data, err := a.client.RemoveFromGroup(a.ctx, t.group.ID, memberIDs(t.members))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	drop := map[string]bool{}
 	for _, m := range t.members {
@@ -893,13 +946,16 @@ func runGroupsRemove(a *app, args []string) (*result, error) {
 		}
 		g.Members, g.MemberNames = ids, names
 	})
-	return a.written(target, t.members, data, true, fmt.Sprintf("Removed %d device(s).", len(t.members))), nil
+	return data, fmt.Sprintf("Removed %d device(s).", len(t.members)), nil
 }
 
 func runGroupsReplace(a *app, args []string) (*result, error) {
-	t, err := a.groupMembers("replace", args, alexa.MatchExact)
+	t, lines, err := a.groupMembers("replace", args, alexa.MatchExact)
 	if err != nil {
 		return nil, err
+	}
+	for _, l := range lines {
+		fmt.Fprintln(a.info(), l)
 	}
 	g := t.group
 	target := refJSON{ID: g.ID, Name: g.Name}

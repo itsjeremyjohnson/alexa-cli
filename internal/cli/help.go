@@ -108,28 +108,31 @@ const exitCodesHelp = `0    success, including --dry-run
 130  interrupted (Ctrl-C)
 `
 
-// wrap breaks text into lines of at most width columns. Lines after the
-// first start with indent spaces. Paragraph breaks and existing line breaks
-// in text are kept.
+// wrap breaks text into lines of at most width bytes at spaces. Lines after
+// the first of each input line start with indent spaces. Paragraph breaks,
+// existing line breaks and the spacing within the first segment (such as a
+// padded column) are kept.
 func wrap(text string, width, indent int) string {
+	pad := strings.Repeat(" ", indent)
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
-		words := strings.Fields(line)
-		if len(words) == 0 {
-			out = append(out, "")
-			continue
-		}
-		cur := words[0]
-		pad := strings.Repeat(" ", indent)
-		for _, w := range words[1:] {
-			if len(cur)+1+len(w) > width {
-				out = append(out, cur)
-				cur = pad + w
-				continue
+		line = strings.TrimRight(line, " ")
+		lead := len(line) - len(strings.TrimLeft(line, " "))
+		for len(line) > width {
+			cut := strings.LastIndexByte(line[:width+1], ' ')
+			if cut <= lead {
+				// One word is longer than the line: break after it.
+				next := strings.IndexByte(line[lead:], ' ')
+				if next < 0 {
+					break
+				}
+				cut = lead + next
 			}
-			cur += " " + w
+			out = append(out, strings.TrimRight(line[:cut], " "))
+			line = pad + strings.TrimLeft(line[cut:], " ")
+			lead = indent
 		}
-		out = append(out, cur)
+		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
 }
