@@ -125,3 +125,12 @@ func TestUnauthorizedAndRedirectReportExpiredSessionWithoutSecrets(t *testing.T)
 		})
 	}
 }
+
+func TestCookieFileRejectsNonFiniteExpiry(t *testing.T) {
+	for _, exp := range []string{"inf", "-Inf", "NaN", "1e300"} {
+		_, err := ParseCookieFile(strings.NewReader(".amazon.com\tTRUE\t/\tTRUE\t" + exp + "\tsession-id\tvalue\n"))
+		if err == nil || err.Error() != "cookies file line 1: expiry is not a valid Unix time" {
+			t.Errorf("%s: err = %v", exp, err)
+		}
+	}
+}

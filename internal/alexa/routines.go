@@ -17,12 +17,17 @@ type Routine struct {
 	Triggers     []string
 }
 
+// RoutinesPageLimit is the most routines one Routines call returns. The
+// behaviors API's paging scheme is not known, so a full page may be
+// incomplete.
+const RoutinesPageLimit = 1000
+
 // Routines lists routines and returns them with the raw body. Amazon answers
 // an account with no routines with HTTP 200 and an empty body; that is
 // returned as no routines with the body "[]". Any other body must be a JSON
 // array.
 func (c *Client) Routines(ctx context.Context) ([]Routine, []byte, error) {
-	const path = "/behaviors/v2/automations?limit=1000"
+	path := fmt.Sprintf("/behaviors/v2/automations?limit=%d", RoutinesPageLimit)
 	body, err := c.REST(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
